@@ -196,7 +196,7 @@ public final class Ft8Decoder {
             workers.run(results.length, (i, worker) -> {
                 Candidate candidate = candidates.get(i);
                 float noise = search.noise[(int)Math.floor(candidate.freq()/SPEC_DF + 0.5f) - 1];
-                Signal signal = decoders[worker].decode(candidate, (float)Math.pow(10, 0.1f*(noise - BASE_REF_DB)), context);
+                Signal signal = decoders[worker].decode(candidate, (float)Math.pow(DB_PER_BEL, BEL_PER_DB*(noise - BASE_REF_DB)), context);
                 results[i] = new Result(signal, decoders[worker].failure);
             });
             for (int i = 0; i < results.length; i++) {

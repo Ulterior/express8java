@@ -7,8 +7,6 @@ import static io.github.ulterior.express8java.Constants.*;
 final class LdpcCode {
     private LdpcCode() { }
 
-    private static final int HEX_BITS = 4;
-
     /** The generator matrix by columns: bit i of the 128 bits HIGH[j], LOW[j] is set if codeword bit j adds up information
      * bit i. */
     static final long[] LOW = new long[LDPC_N], HIGH = new long[LDPC_N];
@@ -20,7 +18,7 @@ final class LdpcCode {
         for (int j = 0; j < LDPC_K; j++) set(j, j);
         for (int m = 0; m < LDPC_M; m++) {
             for (int i = 0; i < LDPC_K; i++) {
-                int digit = Character.digit(LdpcTables.GENERATOR[m].charAt(i/HEX_BITS), 1 << HEX_BITS);
+                int digit = Character.digit(LdpcTables.GENERATOR[m].charAt(i/HEX_BITS), HEX_BASE);
                 if ((digit >> HEX_BITS - 1 - i%HEX_BITS & 1) != 0) set(LDPC_K + m, i);
             }
         }

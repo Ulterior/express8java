@@ -97,7 +97,7 @@ public final class Callsigns {
         hash22.clear();
         for (String line : text.split("\n")) {
             String[] entry = line.strip().split("\\s+");
-            if (entry.length < 3 || !entry[0].matches("[0-9]{1,9}") || !entry[1].matches("[0-9]{1,9}")) continue;    // also skips the header
+            if (entry.length < HASH_FILE_FIELDS || !entry[0].matches(HASH_FILE_NUMBER) || !entry[1].matches(HASH_FILE_NUMBER)) continue;    // also skips the header
             int bits = Integer.parseInt(entry[0]), hash = Integer.parseInt(entry[1]);
             String call = entry[2].substring(0, Math.min(entry[2].length(), WORD_LEN));
             if (bits == HASH22 && hash22.size() < MAX_CALLS) hash22.add(new Entry(hash, call));

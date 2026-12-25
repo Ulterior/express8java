@@ -48,25 +48,24 @@ final class LdpcDecoder {
 
     /** v = tanh((from - v)/2), a rational fit with an error below 1e-6 */
     private static void tanh(float[] v, float[] from) {
-        final float limit = 7.90531110763549805f;
+        final float limit = TANH_LIMIT;
         for (int e = 0; e < EDGES; e++) {
             float x = Math.max(Math.min((v[e] - from[e])*-0.5f, limit), -limit), y = x*x;
-            float p = ((((((-2.76076847742355e-16f*y + 2.00018790482477e-13f)*y - 8.60467152213735e-11f)*y + 5.12229709037114e-08f)*y
-                + 1.48572235717979e-05f)*y + 6.37261928875436e-04f)*y + 4.89352455891786e-03f)*x;
-            v[e] = p/(((1.19825839466702e-06f*y + 1.18534705686654e-04f)*y + 2.26843463243900e-03f)*y + 4.89352518554385e-03f);
+            float p = ((((((TANH_P13*y + TANH_P11)*y + TANH_P9)*y + TANH_P7)*y + TANH_P5)*y + TANH_P3)*y + TANH_P1)*x;
+            v[e] = p/(((TANH_Q6*y + TANH_Q4)*y + TANH_Q2)*y + TANH_Q0);
         }
     }
 
     // 2 atanh(z), made of straight lines as in WSJT-X: (factor z - offset)/slope for each piece
-    private static final float[] FACTOR = {1, 1, 1, 1, 0}, OFFSET = {0, 0.4064f, 0.8378f, 0.9914f, -7};
-    private static final float[] SLOPE = {0.83f, 0.322f, 0.0524f, 0.0012f, 1};
+    private static final float[] FACTOR = {1, 1, 1, 1, 0}, OFFSET = {0, ATANH_OFFSET_2, ATANH_OFFSET_3, ATANH_OFFSET_4, -ATANH_MAX};
+    private static final float[] SLOPE = {ATANH_SLOPE_1, ATANH_SLOPE_2, ATANH_SLOPE_3, ATANH_SLOPE_4, 1};
 
     /** 1 if z is above the limit, else 0, without a branch */
-    private static int above(float z, float limit) { return Float.floatToRawIntBits(limit - z) >>> 31; }
+    private static int above(float z, float limit) { return Float.floatToRawIntBits(limit - z) >>> Integer.SIZE - 1; }
 
     private static float twiceAtanh(float x) {
         float z = Math.abs(x);
-        int piece = above(z, 0.664f) + above(z, 0.9217f) + above(z, 0.9951f) + above(z, 0.9998f);
+        int piece = above(z, ATANH_LIMIT_1) + above(z, ATANH_LIMIT_2) + above(z, ATANH_LIMIT_3) + above(z, ATANH_LIMIT_4);
         float y = (FACTOR[piece]*z - OFFSET[piece])/SLOPE[piece];
         return Math.copySign(y + y, x);
     }
@@ -95,7 +94,7 @@ final class LdpcDecoder {
             for (int m = 0; m < LDPC_M; m++) {
                 int parity = 0;                               // the sign bit: is an odd number of bits above 0?
                 for (int e = m; e < EDGES; e += LDPC_M) parity ^= Float.floatToRawIntBits(0 - toCheck[e]);
-                unsatisfied += parity >>> 31;
+                unsatisfied += parity >>> Integer.SIZE - 1;
             }
             if (unsatisfied == 0) {
                 for (int i = 0; i < LDPC_N; i++) word[i] = z[i] > 0 ? (byte)1 : (byte)0;
@@ -139,7 +138,7 @@ final class LdpcDecoder {
     private final long[][] g = {g0, g1, g2};
     private final long[] lowBits = new long[Long.SIZE], highBits = new long[Long.SIZE];
     private final long[] hard = new long[CODE_WORDS], best = new long[CODE_WORDS], test = new long[LDPC_K];
-    private final float[] weight = new float[PARITY_BYTES << 8];
+    private final float[] weight = new float[PARITY_BYTES*BYTE_VALUES];
     private final char[] head = new char[HASH + 1], next = new char[PAIRS + 1];
     private final byte[] pairB = new byte[PAIRS + 1], pairC = new byte[PAIRS + 1];
     private final int[] free = new int[LDPC_K], hash = new int[LDPC_K], hits = new int[OSD_HASH_BITS + 1];
@@ -156,7 +155,7 @@ final class LdpcDecoder {
 
     /** Swaps bit j of a[i] with bit i of a[j]. */
     private static void transpose(long[] a) {
-        long m = 0xffffffffL;
+        long m = LOW_HALF;
         for (int j = Long.SIZE/2; j != 0; j >>= 1, m ^= m << j) {
             for (int k = 0; k < Long.SIZE; k = k + j + 1 & ~j) {
                 long t = (a[k] >>> j ^ a[k + j]) & m;
@@ -182,8 +181,8 @@ final class LdpcDecoder {
         }
         boolean regular = true;
         for (int id = 0; id < LDPC_K; id++) {
-            int shift = id & 63, column = -1;
-            long[] gw = g[id >> 6];
+            int shift = id & CODE_WORD_MASK, column = -1;
+            long[] gw = g[id >> CODE_WORD_SHIFT];
             long rest = gw[id] >>> shift;
             if (rest != 0) column = id + Long.numberOfTrailingZeros(rest);
             else if (id < Long.SIZE && g1[id] != 0) column = Long.SIZE + Long.numberOfTrailingZeros(g1[id]);
@@ -192,7 +191,7 @@ final class LdpcDecoder {
                 continue;
             }
             if (column != id) {
-                swapColumns(gw, shift, g[column >> 6], column & 63);
+                swapColumns(gw, shift, g[column >> CODE_WORD_SHIFT], column & CODE_WORD_MASK);
                 int t = order[id]; order[id] = order[column]; order[column] = t;
             }
             long p0 = g0[id], p1 = g1[id], p2 = g2[id];
@@ -237,14 +236,14 @@ final class LdpcDecoder {
         int count = 0;                                        // of the bits that may be flipped
         for (int i = 0; i < LDPC_N; i++) {
             w[i] = size[order[i]];
-            if (soft[order[i]] >= 0) hard[i >> 6] |= 1L << (i & 63);
+            if (soft[order[i]] >= 0) hard[i >> CODE_WORD_SHIFT] |= 1L << (i & CODE_WORD_MASK);
             if (i < LDPC_K && known[order[i]] == 0) free[count++] = i;
         }
 
         // order 0: e = difference between the word as encoded again and the hard decisions
         long e0 = hard[0], e1 = hard[1], e2 = hard[2];
         for (int r = 0; r < LDPC_K; r++) {
-            if ((hard[r >> 6] >>> (r & 63) & 1) == 0) continue;
+            if ((hard[r >> CODE_WORD_SHIFT] >>> (r & CODE_WORD_MASK) & 1) == 0) continue;
             e0 ^= g0[r];
             e1 ^= g1[r];
             e2 ^= g2[r];
@@ -260,9 +259,10 @@ final class LdpcDecoder {
         // Three flipped bits a > b > c. weight[t << 8 ...]: of any 8 parity bits, to reject a triple with 11 look-ups. The exact
         // sum is only formed for those that come within its rounding of the best.
         for (int t = 0; t < PARITY_BYTES; t++) {
-            int row = t << 8;
-            for (int b = 0; b < 8; b++) {
-                float v = LDPC_K + 8*t + b < LDPC_N ? w[LDPC_K + 8*t + b] : 0;
+            int row = t*BYTE_VALUES;
+            for (int b = 0; b < Byte.SIZE; b++) {
+                int bit = LDPC_K + Byte.SIZE*t + b;
+                float v = bit < LDPC_N ? w[bit] : 0;
                 for (int k = 0; k < 1 << b; k++) weight[row + (1 << b) + k] = weight[row + k] + v;
             }
         }
@@ -283,7 +283,7 @@ final class LdpcDecoder {
 
         int count1 = 0;
         for (long b : best) count1 += Long.bitCount(b);
-        for (int i = 0; i < LDPC_N; i++) word[order[i]] = (byte)((best[i >> 6] ^ hard[i >> 6]) >>> (i & 63) & 1);
+        for (int i = 0; i < LDPC_N; i++) word[order[i]] = (byte)((best[i >> CODE_WORD_SHIFT] ^ hard[i >> CODE_WORD_SHIFT]) >>> (i & CODE_WORD_MASK) & 1);
         return LdpcCode.isValid(word) ? count1 : -count1;
     }
 
@@ -302,7 +302,7 @@ final class LdpcDecoder {
             if (Long.bitCount(pattern ^ test[j]) + 2 > OSD_MAX_ERRORS) continue;
             int b = free[j];
             long b0 = a0 ^ g0[b], b1 = a1 ^ g1[b], b2 = a2 ^ g2[b];
-            boolean isSet = ((b < Long.SIZE ? b0 : b1) >>> (b & 63) & 1) != 0;
+            boolean isSet = ((b < Long.SIZE ? b0 : b1) >>> (b & CODE_WORD_MASK) & 1) != 0;
             float d = weightOf(0, b1 & PARITY_OF_1, b2, w[a] + (isSet ? w[b] : 0), least);
             if (d < least) {
                 least = d;
@@ -319,7 +319,7 @@ final class LdpcDecoder {
         for (int i = 0; i <= OSD_HASH_BITS; i++) {            // without branches: most places are empty
             int q = head[pattern ^ 1 << i >> 1];
             hits[found] = q;
-            found += -q >>> 31;
+            found += -q >>> Integer.SIZE - 1;
         }
         for (int i = 0; i < found; i++) {
             for (int q = hits[i]; q != 0; q = next[q]) {
@@ -337,11 +337,14 @@ final class LdpcDecoder {
         return least;
     }
 
+    /** The weight of the parity bits in byte t, which is byte k of bits. */
+    private float look(int t, int bits, int k) { return weight[t*BYTE_VALUES + (bits >>> k*Byte.SIZE & BYTE_MASK)]; }
+
     private float parityWeight(long e1, long e2) {
         long low = parity(e1, e2);
-        int a = (int)low, b = (int)(low >>> 32), c = (int)(e2 >>> LDPC_K - Long.SIZE);
-        return weight[a & 255] + weight[256 + (a >>> 8 & 255)] + (weight[512 + (a >>> 16 & 255)] + weight[768 + (a >>> 24)])
-            + (weight[1024 + (b & 255)] + weight[1280 + (b >>> 8 & 255)] + (weight[1536 + (b >>> 16 & 255)] + weight[1792 + (b >>> 24)]))
-            + (weight[2048 + (c & 255)] + weight[2304 + (c >>> 8 & 255)] + weight[2560 + (c >>> 16)]);
+        int a = (int)low, b = (int)(low >>> Integer.SIZE), c = (int)(e2 >>> LDPC_K - Long.SIZE);
+        return look(0, a, 0) + look(1, a, 1) + (look(2, a, 2) + look(3, a, 3))
+            + (look(4, b, 0) + look(5, b, 1) + (look(6, b, 2) + look(7, b, 3)))
+            + (look(8, c, 0) + look(9, c, 1) + look(10, c, 2));
     }
 }

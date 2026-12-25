@@ -10,16 +10,16 @@ final class Gfsk {
     /** The error function. */
     private static double erf(double x) {
         double z = Math.abs(x), result;
-        if (z < 2.5) {                                        // power series
+        if (z < ERF_SERIES_END) {                                 // power series
             double term = z, sum = z;
-            for (int n = 1; Math.abs(term) > 1e-17*sum; n++) {
+            for (int n = 1; Math.abs(term) > ERF_PRECISION*sum; n++) {
                 term *= -z*z/n;
                 sum += term/(2*n + 1);
             }
             result = 2/Math.sqrt(Math.PI)*sum;
         } else {                                              // continued fraction
             double f = 0;
-            for (int n = 60; n > 0; n--) f = n/2.0/(z + f);
+            for (int n = ERF_FRACTIONS; n > 0; n--) f = n/2.0/(z + f);
             result = 1 - Math.exp(-z*z)/((z + f)*Math.sqrt(Math.PI));
         }
         return x < 0 ? -result : result;

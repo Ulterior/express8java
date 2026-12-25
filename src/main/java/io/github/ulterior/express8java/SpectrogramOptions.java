@@ -1,20 +1,22 @@
 // Part of express8java. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
 package io.github.ulterior.express8java;
 
+import static io.github.ulterior.express8java.Constants.*;
+
 /** Settings of a spectrogram: {@code new SpectrogramOptions().highFrequency(3000).rowPixels(3)}. */
 public final class SpectrogramOptions {
-    private double lowFrequency = 0;
-    private double highFrequency = 4000;
-    private double darkest = -8;
-    private double brightest = 24;
-    private int rowPixels = 2;
+    private double lowFrequency = LOW_FREQUENCY;
+    private double highFrequency = HIGH_FREQUENCY;
+    private double darkest = DARKEST_DB;
+    private double brightest = BRIGHTEST_DB;
+    private int rowPixels = ROW_PIXELS;
     private boolean evenOut;
     private boolean boxes = true;
     private boolean labels = true;
     private boolean ruler = true;
     private boolean syncCurve = true;
-    private double syncMaximum = 6;
-    private int syncHeight = 90;
+    private double syncMaximum = SYNC_MAXIMUM;
+    private int syncHeight = SYNC_HEIGHT;
 
     /** The standard settings. */
     public SpectrogramOptions() { }

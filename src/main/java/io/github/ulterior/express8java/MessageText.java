@@ -16,18 +16,9 @@ import java.util.stream.Stream;
 final class MessageText {
     private MessageText() { }
 
-    private static final List<String> SECTIONS = List.of((
-        "AB AK AL AR AZ BC CO CT DE EB EMA ENY EPA EWA GA GH IA ID IL IN KS KY LA LAX NS MB MDC ME MI MN MO "
-        + "MS MT NC ND NE NFL NH NL NLI NM NNJ NNY TER NTX NV OH OK ONE ONN ONS OR ORG PAC PR QC RI SB SC SCV "
-        + "SD SDG SF SFL SJV SK SNJ STX SV TN UT VA VI VT WCF WI WMA WNY WPA WTX WV WWA WY DX PE NB").split(" "));
-    private static final List<String> STATES = Stream.concat(Arrays.stream((
-        "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC "
-        + "ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB NU YT PEI DC DR "
-        + "FR GD GR OV ZH ZL").split(" ")),
-        IntStream.rangeClosed(1, 99).mapToObj(i -> format("X%02d", i))).toList();
-
-    private static final int ALNUM = 36, DIGITS = 10, FIELDS = 18;
-    private static final String[] CALL_ALPHABETS = {CALL_CHARS_1, CALL_CHARS_2, CALL_CHARS_3, CALL_CHARS_4, CALL_CHARS_4, CALL_CHARS_4};
+    private static final List<String> SECTION_NAMES = List.of(SECTIONS.split(" "));
+    private static final List<String> STATE_NAMES = Stream.concat(Arrays.stream(STATES.split(" ")),
+        IntStream.rangeClosed(1, RTTY_OTHER_MAX).mapToObj(i -> format(RTTY_OTHER, i))).toList();
     private static final BigInteger FREE_TEXT_BASE = BigInteger.valueOf(FREE_TEXT_CHARS.length());
 
     // ---- words -----------------------------------------------------------------------------
@@ -37,10 +28,12 @@ final class MessageText {
     private static boolean all(String text, IntPredicate kind) { return text.chars().allMatch(kind); }
     private static boolean isNumber(String text) { return all(text, MessageText::isDigit); }
     private static boolean isHashed(String word) { return word.startsWith("<"); }
-    private static boolean isGrid4(String word) { return word.length() == 4 && startsWithGrid(word); }
-    private static boolean isGrid6(String word) { return word.length() == 6 && startsWithGrid(word) && all(word.substring(4), c -> c >= 'A' && c <= 'X'); }
+    private static boolean isGrid4(String word) { return word.length() == GRID4_LEN && startsWithGrid(word); }
+    private static boolean isGrid6(String word) {
+        return word.length() == GRID6_LEN && startsWithGrid(word) && all(word.substring(GRID4_LEN), c -> c >= 'A' && c <= GRID_SUBSQUARE_LAST);
+    }
     private static boolean startsWithGrid(String word) {
-        return word.length() >= 4 && all(word.substring(0, 2), c -> c >= 'A' && c <= 'R') && isNumber(word.substring(2, 4));
+        return word.length() >= GRID4_LEN && all(word.substring(0, 2), c -> c >= 'A' && c <= GRID_FIELD_LAST) && isNumber(word.substring(2, GRID4_LEN));
     }
 
     /** Is it a whole number, with or without a sign? */
@@ -103,7 +96,7 @@ final class MessageText {
 
     /** The base callsign of a possibly compound one, or null if it is not a valid callsign. */
     static String baseCall(String word) {
-        if (word.isEmpty() || word.length() > CALL_LEN || !all(word, c -> ".+-?".indexOf(c) < 0)) return null;
+        if (word.isEmpty() || word.length() > CALL_LEN || !all(word, c -> NOT_IN_CALLS.indexOf(c) < 0)) return null;
         int slash = word.indexOf('/');
         String call = word;
         if (slash < 0) {
@@ -114,10 +107,11 @@ final class MessageText {
             if (!before.isEmpty() && !after.isEmpty()) call = before.length() <= after.length() ? after : before;
         }
         // a letter among the first two, a digit second or third, then 1 to 3 letters
-        if (call.length() < 3 || !(isLetter(call.charAt(0)) || isLetter(call.charAt(1)))) return null;
+        if (call.length() < MIN_CALL_LEN || !(isLetter(call.charAt(0)) || isLetter(call.charAt(1)))) return null;
         if (call.charAt(0) == 'Q' && !call.equals(PLACEHOLDER_CALL)) return null;
-        int digit = isDigit(call.charAt(2)) ? 2 : isDigit(call.charAt(1)) ? 1 : -1, letters = call.length() - digit - 1;
-        return digit > 0 && letters >= 1 && letters <= 3 && all(call.substring(digit + 1), MessageText::isLetter) ? call : null;
+        int area = isDigit(call.charAt(CALL_AREA_MAX - 1)) ? CALL_AREA_MAX : isDigit(call.charAt(CALL_AREA_MIN - 1)) ? CALL_AREA_MIN : 0;
+        int letters = call.length() - area;
+        return area > 0 && letters >= 1 && letters <= CALL_SUFFIX_MAX && all(call.substring(area), MessageText::isLetter) ? call : null;
     }
 
     private static boolean isCall(String word) { return baseCall(word) != null; }
@@ -125,11 +119,11 @@ final class MessageText {
     /** Where the area digit is, if the callsign fits the 28-bit form, else 0 (counted from 1). */
     private static int standardArea(String call) {
         int area = call.length();
-        while (area >= 2 && !isDigit(call.charAt(area - 1))) area--;
-        if (area < 2 || area > 3) return 0;
+        while (area >= CALL_AREA_MIN && !isDigit(call.charAt(area - 1))) area--;
+        if (area < CALL_AREA_MIN || area > CALL_AREA_MAX) return 0;
         String prefix = call.substring(0, area - 1), suffix = call.substring(area);
         return prefix.chars().noneMatch(MessageText::isLetter) || prefix.chars().filter(MessageText::isDigit).count() >= area - 1
-            || suffix.chars().filter(MessageText::isLetter).count() > 3 ? 0 : area;
+            || suffix.chars().filter(MessageText::isLetter).count() > CALL_SUFFIX_MAX ? 0 : area;
     }
 
     /** Can the callsign be sent in full in a standard message? */
@@ -157,34 +151,34 @@ final class MessageText {
     /** A callsign, &lt;callsign>, CQ, DE, QRZ or CQ_ with a modifier as a 28-bit number. */
     private static int packCall(String word, Callsigns calls) {
         switch (word) {
-            case "DE": return TOKEN_DE;
-            case "QRZ": return TOKEN_QRZ;
-            case "CQ": return TOKEN_CQ;
+            case WORD_DE: return TOKEN_DE;
+            case WORD_QRZ: return TOKEN_QRZ;
+            case WORD_CQ: return TOKEN_CQ;
             default: break;
         }
-        if (word.startsWith("CQ_")) {
-            String what = word.substring(3);
-            if (what.matches("[0-9]{3}")) return TOKEN_CQ_NUM + Integer.parseInt(what);
-            if (what.matches("[A-Z]{1,4}")) return TOKEN_CQ_ABC + pack(format("%4s", what), CALL_CHARS_4);
+        if (word.startsWith(WORD_CQ_MOD)) {
+            String what = word.substring(WORD_CQ_MOD.length());
+            if (what.matches(CQ_NUM_FORM)) return TOKEN_CQ_NUM + Integer.parseInt(what);
+            if (what.matches(CQ_ABC_FORM)) return TOKEN_CQ_ABC + pack(" ".repeat(CQ_ABC_LEN - what.length()) + what, CALL_CHARS_4);
         }
         calls.add(word);
         if (isHashed(word)) return TOKENS + Callsigns.hash(inBrackets(word), HASH22);
         int area = standardArea(word);
         if (area == 0) return TOKENS + Callsigns.hash(word, HASH22);
-        String six = cut(format("%-6s", area == 2 ? " " + word : word), BASE_CALL_LEN);
+        String six = cut(format("%-6s", area == CALL_AREA_MIN ? " " + word : word), BASE_CALL_LEN);
         return TOKENS + HASHES + pack(six, CALL_ALPHABETS);
     }
 
     /** The reverse; null if the number stands for no callsign. */
     private static String unpackCall(int n, Callsigns calls) {
-        if (n == TOKEN_DE) return "DE";
-        if (n == TOKEN_QRZ) return "QRZ";
-        if (n == TOKEN_CQ) return "CQ";
-        if (n <= TOKEN_CQ_NUM_LAST) return format("CQ_%03d", n - TOKEN_CQ_NUM);
+        if (n == TOKEN_DE) return WORD_DE;
+        if (n == TOKEN_QRZ) return WORD_QRZ;
+        if (n == TOKEN_CQ) return WORD_CQ;
+        if (n <= TOKEN_CQ_NUM_LAST) return WORD_CQ_MOD + format("%03d", n - TOKEN_CQ_NUM);
         String call;
         if (n <= TOKEN_CQ_ABC_LAST) {
-            call = unpack(n - TOKEN_CQ_ABC, 4, CALL_CHARS_4);
-            return call.contains(" ") ? null : "CQ_" + call;
+            call = unpack(n - TOKEN_CQ_ABC, CQ_ABC_LEN, CALL_CHARS_4);
+            return call.contains(" ") ? null : WORD_CQ_MOD + call;
         }
         if (n < TOKENS + HASHES) return calls.find(n - TOKENS, HASH22);
         call = unpack(n - TOKENS - HASHES, BASE_CALL_LEN, CALL_ALPHABETS);
@@ -194,14 +188,14 @@ final class MessageText {
     // ---- locators --------------------------------------------------------------------------
 
     private static int packGrid4(String g) {
-        return (((g.charAt(0) - 'A')*FIELDS + g.charAt(1) - 'A')*DIGITS + g.charAt(2) - '0')*DIGITS + g.charAt(3) - '0';
+        return (((g.charAt(0) - 'A')*GRID_FIELDS + g.charAt(1) - 'A')*DIGIT_BASE + g.charAt(2) - '0')*DIGIT_BASE + g.charAt(3) - '0';
     }
     private static int packGrid6(String g) { return (packGrid4(g)*SUBSQUARES + g.charAt(4) - 'A')*SUBSQUARES + g.charAt(5) - 'A'; }
 
     /** A locator, or null if the number is too large. */
     private static String unpackGrid4(int n) {
-        int square = n%(DIGITS*DIGITS), fields = n/(DIGITS*DIGITS);
-        return fields < FIELDS*FIELDS ? format("%c%c%02d", letter(fields/FIELDS), letter(fields%FIELDS), square) : null;
+        int square = n%(DIGIT_BASE*DIGIT_BASE), fields = n/(DIGIT_BASE*DIGIT_BASE);
+        return fields < GRID_FIELDS*GRID_FIELDS ? format("%c%c%02d", letter(fields/GRID_FIELDS), letter(fields%GRID_FIELDS), square) : null;
     }
     /** size: SUBSQUARES, or SUBSQUARES_OPT if the last two letters can be missing */
     private static String unpackGrid6(int n, int size) {
@@ -237,7 +231,7 @@ final class MessageText {
 
     /** K1ABC RR73; W9XYZ &lt;KH1/KH7Z> -08 */
     private static byte[] packDxpedition(String[] w, Callsigns calls) {
-        if (w.length != 5 || !w[1].equals("RR73;") || !isHashed(w[3]) || !w[3].contains(">") || !isInteger(w[4])) return null;
+        if (w.length != DXP_WORDS || !w[1].equals(WORD_RR73_NEXT) || !isHashed(w[3]) || !w[3].contains(">") || !isInteger(w[4])) return null;
         if (!isCall(w[0]) || !isCall(w[2])) return null;
         long n = Math.min(Math.max((Long.parseLong(w[4]) + DXP_REPORT_OFFSET)/2, 0), DXP_REPORT_MAX);
         int a = packCall(w[0], calls), b = packCall(w[2], calls);
@@ -248,11 +242,11 @@ final class MessageText {
 
     /** W9XYZ K1ABC R 17B EMA */
     private static byte[] packFieldDay(String[] w, Callsigns calls) {
-        if (w.length < 4 || w.length > 5 || !isCall(w[0]) || !isCall(w[1])) return null;
-        boolean roger = w[2].equals("R");
-        int section = SECTIONS.indexOf(w[w.length - 1]) + 1;
+        if (w.length < FD_WORDS_MIN || w.length > FD_WORDS_MAX || !isCall(w[0]) || !isCall(w[1])) return null;
+        boolean roger = w[2].equals(WORD_R);
+        int section = SECTION_NAMES.indexOf(w[w.length - 1]) + 1;
         String entry = w[w.length - 2];
-        if (section == 0 || roger != (w.length == 5) || !entry.matches("[0-9]{1,2}[A-H]")) return null;
+        if (section == 0 || roger != (w.length == FD_WORDS_MAX) || !entry.matches(FD_ENTRY_FORM)) return null;
         int tx = Integer.parseInt(entry.substring(0, entry.length() - 1));
         if (tx < 1 || tx > FD_TX_MAX) return null;
         boolean many = tx > FD_TX_PER_TYPE;
@@ -263,11 +257,11 @@ final class MessageText {
 
     /** 123456789ABCDEF012 */
     private static byte[] packTelemetry(String text) {
-        if (!text.matches("[0-9A-F]{1," + TELEMETRY_DIGITS + "}")) return null;
+        if (!text.matches(TELEMETRY_FORM)) return null;
         String digits = "0".repeat(TELEMETRY_DIGITS - text.length()) + text;
         BitWriter bits = new BitWriter();
         for (int i = 0; i < TELEMETRY_BITS.length; i++) {
-            int group = Integer.parseInt(digits.substring(i*TELEMETRY_GROUP, (i + 1)*TELEMETRY_GROUP), 16);
+            int group = Integer.parseInt(digits.substring(i*TELEMETRY_GROUP, (i + 1)*TELEMETRY_GROUP), HEX_BASE);
             if (group >= 1 << TELEMETRY_BITS[i]) return null;
             bits.put(TELEMETRY_BITS[i], group);
         }
@@ -276,71 +270,72 @@ final class MessageText {
 
     /** K1ABC FN42 37, PJ4/K1ABC 37 or K1ABC/VE3 37 */
     private static byte[] packWspr(String[] w, Callsigns calls) {
-        if (w.length < 2 || w.length > 3 || !w[w.length - 1].matches("[0-9]{1,2}")) return null;
+        if (w.length < WSPR_WORDS || w.length > WSPR_WORDS_GRID || !w[w.length - 1].matches(WSPR_DBM_FORM)) return null;
         int dbm = (int)(WSPR_DBM_SCALE*Math.min(Integer.parseInt(w[w.length - 1]), WSPR_DBM_MAX) + 0.5);
-        if (w.length == 3) {
+        if (w.length == WSPR_WORDS_GRID) {
             if (w[0].length() < MIN_CALL_LEN || w[0].length() > BASE_CALL_LEN || !isGrid4(w[1])) return null;
             return new BitWriter().put(CALL_BITS, packCall(w[0], calls)).put(GRID4_BITS, packGrid4(w[1])).put(WSPR_DBM_BITS, dbm).type(I3_N3, N3_WSPR);
         }
-        if (w[0].length() < 5 || w[0].length() > 10 || !w[0].matches("[0-9A-Z]+/[0-9A-Z]+")) return null;
+        if (w[0].length() < WSPR_CALL_MIN || w[0].length() > WSPR_CALL_MAX || !w[0].matches(WSPR_CALL_FORM)) return null;
         String call = baseCall(w[0]), before = w[0].substring(0, w[0].indexOf('/')), after = w[0].substring(before.length() + 1);
         if (call == null) return null;
         int affix;
-        if (after.length() == 3 && !isDigit(after.charAt(2))) return null;
-        if (before.length() <= 3) affix = pack(before, CALL_CHARS_2);
-        else if (after.length() <= 2) affix = WSPR_PREFIXES + pack(after, CALL_CHARS_2);
-        else if (after.length() == 3) affix = WSPR_PREFIXES + pack(after, CALL_CHARS_2, CALL_CHARS_2, CALL_CHARS_3);
+        if (after.length() == WSPR_AFFIX_LEN && !isDigit(end(after))) return null;
+        if (before.length() <= WSPR_AFFIX_LEN) affix = pack(before, CALL_CHARS_2);
+        else if (after.length() <= WSPR_SUFFIX_2_LEN) affix = WSPR_PREFIXES + pack(after, CALL_CHARS_2);
+        else if (after.length() == WSPR_AFFIX_LEN) affix = WSPR_PREFIXES + pack(after, CALL_CHARS_2, CALL_CHARS_2, CALL_CHARS_3);
         else return null;
         return new BitWriter().put(CALL_BITS, packCall(call, calls)).put(WSPR_PREFIX_BITS, affix).put(WSPR_DBM_BITS, dbm).put(true).type(I3_N3, N3_WSPR);
     }
 
-    private static boolean hasAffix(String word, String affix) { return word.length() >= 5 && word.endsWith(affix); }
+    private static boolean hasAffix(String word, String affix) { return word.length() >= MIN_CALL_LEN + affix.length() && word.endsWith(affix); }
 
     /** CQ K1ABC FN42, K1ABC W9XYZ R-09, K1ABC/P &lt;PJ4/W9XYZ> RR73 and so on */
     private static byte[] packStandard(String[] w, Callsigns calls) {
-        if (w.length < 2 || w.length > 4) return null;
+        if (w.length < STD_WORDS_MIN || w.length > STD_WORDS_MAX) return null;
         String last = w[w.length - 1];
-        boolean token = isToken(w[0]) || w[0].startsWith("CQ_"), roger = false;
-        for (int i = 0; i < 2; i++) if (!(i == 0 && token) && !(isHashed(w[i]) && w[i].indexOf('>') >= 4) && !isCall(w[i])) return null;
+        boolean token = isToken(w[0]) || w[0].startsWith(WORD_CQ_MOD), roger = false;
+        for (int i = 0; i < 2; i++) if (!(i == 0 && token) && !(isHashed(w[i]) && w[i].indexOf('>') >= HASHED_MIN_LEN - 1) && !isCall(w[i])) return null;
         if ((isHashed(w[0]) && w[1].contains("/")) || (isHashed(w[1]) && w[0].contains("/"))) return null;
-        if (w.length == 4 && !w[2].equals("R")) return null;
+        if (w.length == STD_WORDS_MAX && !w[2].equals(WORD_R)) return null;
         long end;
-        if (w.length == 2) {
+        if (w.length == STD_WORDS_MIN) {
             if (w[1].contains("/")) return null;
             end = MAX_GRID4 + REPORT_BLANK;
         } else if (startsWithGrid(last)) {
-            roger = w[2].equals("R");                         // RR73 is sent as a locator, too
+            roger = w[2].equals(WORD_R);                         // RR73 is sent as a locator, too
             end = packGrid4(last);
-        } else if (last.matches("R?[+-].*")) {
-            roger = last.startsWith("R");
+        } else if (last.matches(REPORT_FORM)) {
+            roger = last.startsWith(WORD_R);
             String number = roger ? last.substring(1) : last;
             if (!isInteger(number)) return null;
             long db = Long.parseLong(number);
             if (db >= REPORT_WRAP_MIN && db <= REPORT_WRAP_MAX) db += REPORT_WRAP;
             end = MAX_GRID4 + REPORT_OFFSET + db;
-        } else if (last.equals("RRR")) end = MAX_GRID4 + REPORT_RRR;
-        else if (last.equals("73")) end = MAX_GRID4 + REPORT_73;
+        } else if (last.equals(WORD_RRR)) end = MAX_GRID4 + REPORT_RRR;
+        else if (last.equals(WORD_73)) end = MAX_GRID4 + REPORT_73;
         else return null;
-        boolean portable = hasAffix(w[0], "/P") || hasAffix(w[1], "/P");
+        boolean portable = hasAffix(w[0], SUFFIX_P) || hasAffix(w[1], SUFFIX_P);
         BitWriter bits = new BitWriter();
         for (int i = 0; i < 2; i++) {
-            bits.put(CALL_BITS, packCall((token && i == 0) || isHashed(w[i]) ? w[i] : baseCall(w[i]), calls)).put(hasAffix(w[i], "/P") || hasAffix(w[i], "/R"));
+            bits.put(CALL_BITS, packCall((token && i == 0) || isHashed(w[i]) ? w[i] : baseCall(w[i]), calls))
+                .put(hasAffix(w[i], SUFFIX_P) || hasAffix(w[i], SUFFIX_R));
         }
         return bits.put(roger).put(GRID4_BITS, end).type(portable ? I3_STANDARD_P : I3_STANDARD);
     }
 
     /** TU; W9XYZ K1ABC R 579 MA or W9XYZ G8ABC 559 0013 */
     private static byte[] packRtty(String[] words, Callsigns calls) {
-        if (words.length < 4 || words.length > 6) return null;
-        boolean thanks = words[0].equals("TU;");
+        if (words.length < RTTY_WORDS || words.length > RTTY_WORDS_MAX) return null;
+        boolean thanks = words[0].equals(WORD_TU);
         String[] w = thanks ? Arrays.copyOfRange(words, 1, words.length) : words;
-        boolean roger = w[2].equals("R");
-        if (w.length != (roger ? 5 : 4) || !isCall(w[0]) || !isCall(w[1]) || !w[w.length - 2].matches("5[2-9]9")) return null;
+        boolean roger = w[2].equals(WORD_R);
+        if (w.length != RTTY_WORDS + (roger ? 1 : 0) || !isCall(w[0]) || !isCall(w[1]) || !w[w.length - 2].matches(RTTY_REPORT_FORM)) return null;
         String exchange = w[w.length - 1];
-        int state = STATES.indexOf(exchange) + 1;
+        int state = STATE_NAMES.indexOf(exchange) + 1;
         long serial = isInteger(exchange) ? Long.parseLong(exchange) : 0;
         if (state == 0 && serial <= 0) return null;
-        int report = Math.min(Math.max((Integer.parseInt(w[w.length - 2]) - RTTY_REPORT_BASE)/10, 0), RTTY_REPORT_MAX);
+        int report = Math.min(Math.max((Integer.parseInt(w[w.length - 2]) - RTTY_REPORT_BASE)/RTTY_REPORT_STEP, 0), RTTY_REPORT_MAX);
         return new BitWriter().put(thanks).put(CALL_BITS, packCall(w[0], calls)).put(CALL_BITS, packCall(w[1], calls)).put(roger)
             .put(RTTY_REPORT_BITS, report).put(RTTY_EXCH_BITS, state > 0 ? RTTY_STATE_BASE + state : serial).type(I3_RTTY);
     }
@@ -349,10 +344,10 @@ final class MessageText {
 
     /** CQ PJ4/K1ABC, &lt;W9XYZ> PJ4/K1ABC RRR or PJ4/K1ABC &lt;W9XYZ> 73 */
     private static byte[] packNonstandard(String[] w, Callsigns calls) {
-        if (w.length < 2 || w.length > 3) return null;
-        boolean cq = w[0].equals("CQ");
-        if (cq ? w.length > 2 || w[1].length() <= 4 : !isHashed(w[0]) && !isHashed(w[1])) return null;
-        int end = cq ? 0 : Arrays.asList(NONSTD_ENDS).indexOf(w.length > 2 ? " " + w[2] : "");
+        if (w.length < NONSTD_WORDS_MIN || w.length > NONSTD_WORDS_MAX) return null;
+        boolean cq = w[0].equals(WORD_CQ);
+        if (cq ? w.length > NONSTD_WORDS_MIN || w[1].length() < NONSTD_CQ_MIN : !isHashed(w[0]) && !isHashed(w[1])) return null;
+        int end = cq ? 0 : Arrays.asList(NONSTD_ENDS).indexOf(w.length > NONSTD_WORDS_MIN ? " " + w[2] : "");
         String first = bare(w[0]), second = bare(w[1]);
         if (end < 0 || (first.equals(baseCall(first)) && second.equals(baseCall(second)))) return null;
         boolean flip = !cq && !isHashed(w[0]);
@@ -367,10 +362,10 @@ final class MessageText {
 
     /** &lt;PA3XYZ> &lt;G4ABC/P> R 590003 IO91NP */
     private static byte[] packEuVhf(String[] w, Callsigns calls) {
-        if (w.length < 4 || w.length > 5) return null;
-        boolean roger = w[2].equals("R");
+        if (w.length < VHF_WORDS_MIN || w.length > VHF_WORDS_MAX) return null;
+        boolean roger = w[2].equals(WORD_R);
         String number = w[w.length - 2], grid = w[w.length - 1];
-        if (w.length != (roger ? 5 : 4) || !isHashed(w[0]) || !isHashed(w[1]) || !isInteger(number) || !isGrid6(grid)) return null;
+        if (w.length != (roger ? VHF_WORDS_MAX : VHF_WORDS_MIN) || !isHashed(w[0]) || !isHashed(w[1]) || !isInteger(number) || !isGrid6(grid)) return null;
         long exchange = Long.parseLong(number);
         if (exchange < VHF_EXCH_MIN || exchange > VHF_EXCH_MAX) return null;
         calls.add(w[1]);
@@ -392,9 +387,9 @@ final class MessageText {
         String[] w = words(text);
         for (int i = 0; i < w.length; i++) w[i] = cut(w[i], WORD_LEN);
         boolean special = w.length > 0 && isToken(w[0]);
-        if (w.length >= 3 && w[0].equals("CQ") && isCall(w[2])) {
+        if (w.length >= 3 && w[0].equals(WORD_CQ) && isCall(w[2])) {
             w = Arrays.copyOfRange(w, 1, w.length);
-            w[0] = cut("CQ_" + w[0], WORD_LEN);
+            w[0] = cut(WORD_CQ_MOD + w[0], WORD_LEN);
         }
         byte[] bits = null;
         if (!special) {
@@ -429,34 +424,34 @@ final class MessageText {
                 case N3_WSPR -> unpackWspr(bits, r, calls, learn);
                 default -> null;
             };
-            case I3_STANDARD -> unpackStandard(r, calls, learn, myCall, "/R");
-            case I3_STANDARD_P -> unpackStandard(r, calls, learn, myCall, "/P");
+            case I3_STANDARD -> unpackStandard(r, calls, learn, myCall, SUFFIX_R);
+            case I3_STANDARD_P -> unpackStandard(r, calls, learn, myCall, SUFFIX_P);
             case I3_RTTY -> unpackRtty(r, calls);
             case I3_NONSTANDARD -> unpackNonstandard(r, calls, learn, myCall, hisCall);
             case I3_EU_VHF -> unpackEuVhf(r, calls, myCall);
             default -> null;
         };
-        if (text == null || text.startsWith("CQ <")) return null;
+        if (text == null || text.startsWith(BAD_CQ)) return null;
         if (n3(bits) == N3_FREE_TEXT && i3(bits) == I3_N3 && text.isEmpty()) return null;
         return cut(text, MSG_LEN).stripTrailing();
     }
 
-    private static boolean isToken(String call) { return call.equals("DE") || call.equals("QRZ") || call.equals("CQ"); }
+    private static boolean isToken(String call) { return call.equals(WORD_DE) || call.equals(WORD_QRZ) || call.equals(WORD_CQ); }
     private static boolean isHashOf(String call, int hash, int size) { return call.length() >= MIN_CALL_LEN && hash == Callsigns.hash(call, size); }
 
     private static String unpackDxpedition(BitReader r, Callsigns calls, String hisCall) {
         String a = unpackCall(r.get(CALL_BITS), calls), b = unpackCall(r.get(CALL_BITS), calls);
         int hash = r.get(HASH10), db = 2*r.get(DXP_REPORT_BITS) - DXP_REPORT_OFFSET;
         if (a == null || b == null || isToken(a) || isToken(b)) return null;
-        return a + " RR73; " + b + " " + (isHashOf(hisCall, hash, HASH10) ? "<" + hisCall + ">" : calls.find(hash, HASH10)) + " " + report(db);
+        return a + " " + WORD_RR73_NEXT + " " + b + " " + (isHashOf(hisCall, hash, HASH10) ? "<" + hisCall + ">" : calls.find(hash, HASH10)) + " " + report(db);
     }
 
     private static String unpackFieldDay(BitReader r, Callsigns calls, int leastTx) {
         String a = unpackCall(r.get(CALL_BITS), calls), b = unpackCall(r.get(CALL_BITS), calls);
         boolean roger = r.getFlag();
         int tx = r.get(FD_TX_BITS) + leastTx, kind = r.get(FD_CLASS_BITS), section = r.get(FD_SECTION_BITS);
-        if (a == null || b == null || isToken(a) || isToken(b) || section < 1 || section > SECTIONS.size()) return null;
-        return a + " " + b + (roger ? " R " : " ") + tx + letter(kind) + " " + SECTIONS.get(section - 1);
+        if (a == null || b == null || isToken(a) || isToken(b) || section < 1 || section > SECTION_NAMES.size()) return null;
+        return a + " " + b + " " + (roger ? WORD_R_SP : "") + tx + letter(kind) + " " + SECTION_NAMES.get(section - 1);
     }
 
     private static String unpackTelemetry(BitReader r) {
@@ -484,8 +479,8 @@ final class MessageText {
         if (affix < WSPR_PREFIXES) full = unpackAffix(affix, 1) + "/" + call;
         else {
             affix -= WSPR_PREFIXES;
-            if (affix >= ALNUM*ALNUM*DIGITS) return null;
-            full = call + "/" + (affix < ALNUM*ALNUM ? unpackAffix(affix, 1) : unpackAffix(affix/DIGITS, 2) + affix%DIGITS);
+            if (affix >= ALNUM_BASE*ALNUM_BASE*DIGIT_BASE) return null;
+            full = call + "/" + (affix < ALNUM_BASE*ALNUM_BASE ? unpackAffix(affix, 1) : unpackAffix(affix/DIGIT_BASE, WSPR_SUFFIX_2_LEN) + affix%DIGIT_BASE);
         }
         if (learn) calls.add(full);
         return full + " " + unpackPower(r);
@@ -495,7 +490,7 @@ final class MessageText {
 
     private static String unpackAffix(int n, int least) {
         StringBuilder text = new StringBuilder();
-        for (; n > 0 || text.length() < least; n /= ALNUM) text.insert(0, CALL_CHARS_2.charAt(n%ALNUM));
+        for (; n > 0 || text.length() < least; n /= ALNUM_BASE) text.insert(0, CALL_CHARS_2.charAt(n%ALNUM_BASE));
         return text.toString();
     }
 
@@ -506,27 +501,27 @@ final class MessageText {
             boolean hasAffix = r.getFlag();
             String call = i == 0 && isHashOf(myCall, n - TOKENS, HASH22) ? "<" + myCall + ">" : unpackCall(n, calls);
             if (call == null) return null;
-            if (i == 0 && call.startsWith("CQ_")) call = "CQ " + call.substring(3);
-            if (!isHashed(call) && !call.equals("DE") && !call.equals("CQ") && !call.startsWith("CQ ")) {
+            if (i == 0 && call.startsWith(WORD_CQ_MOD)) call = WORD_CQ_SP + call.substring(WORD_CQ_MOD.length());
+            if (!isHashed(call) && !call.equals(WORD_DE) && !call.equals(WORD_CQ) && !call.startsWith(WORD_CQ_SP)) {
                 if (hasAffix) call += affix;
                 if (learn) calls.add(call);
             }
             words.add(call);
         }
-        boolean roger = r.getFlag(), cq = words.get(0).equals("CQ") || words.get(0).startsWith("CQ ");
+        boolean roger = r.getFlag(), cq = words.get(0).equals(WORD_CQ) || words.get(0).startsWith(WORD_CQ_SP);
         int end = r.get(GRID4_BITS);
         if (end <= MAX_GRID4) {
             String grid = unpackGrid4(end);
             if (grid == null || (cq && roger)) return null;
-            words.add(roger ? "R " + grid : grid);
+            words.add(roger ? WORD_R_SP + grid : grid);
         } else {
             end -= MAX_GRID4;
             if (cq && end >= REPORT_RRR) return null;
             if (end >= REPORT_FIRST) {
                 end -= REPORT_OFFSET;
                 if (end > REPORT_MAX) end -= REPORT_WRAP;
-                words.add((roger ? "R" : "") + report(end));
-            } else if (end != REPORT_BLANK) words.add(end == REPORT_RRR ? "RRR" : end == REPORT_RR73 ? "RR73" : "73");
+                words.add((roger ? WORD_R : "") + report(end));
+            } else if (end != REPORT_BLANK) words.add(end == REPORT_RRR ? WORD_RRR : end == REPORT_RR73 ? WORD_RR73 : WORD_73);
         }
         return String.join(" ", words);
     }
@@ -535,10 +530,10 @@ final class MessageText {
         boolean thanks = r.getFlag();
         String a = unpackCall(r.get(CALL_BITS), calls), b = unpackCall(r.get(CALL_BITS), calls);
         boolean roger = r.getFlag();
-        int report = RTTY_REPORT_BASE + 10*r.get(RTTY_REPORT_BITS), n = r.get(RTTY_EXCH_BITS), state = n - RTTY_STATE_BASE - 1;
+        int report = RTTY_REPORT_BASE + RTTY_REPORT_STEP*r.get(RTTY_REPORT_BITS), n = r.get(RTTY_EXCH_BITS), state = n - RTTY_STATE_BASE - 1;
         if (a == null || b == null) return null;
-        String text = (thanks ? "TU; " : "") + a + " " + b + (roger ? " R" : "");
-        if (state >= 0 && state < STATES.size()) return text + " " + report + " " + STATES.get(state);
+        String text = (thanks ? WORD_TU_SP : "") + a + " " + b + (roger ? " " + WORD_R : "");
+        if (state >= 0 && state < STATE_NAMES.size()) return text + " " + report + " " + STATE_NAMES.get(state);
         return n >= 1 && n < RTTY_STATE_BASE ? format("%s %d %04d", text, report, n) : text;
     }
 
@@ -553,7 +548,7 @@ final class MessageText {
         boolean cq = r.getFlag();
         if (learn) calls.add(full);
         if (!flip && isHashOf(myCall, hash, HASH12) && (other.equals(UNKNOWN_CALL) || full.equals(hisCall))) other = "<" + myCall + ">";
-        if (cq) return "CQ " + (flip ? other : full);
+        if (cq) return WORD_CQ_SP + (flip ? other : full);
         return (flip ? full + " " + other : other + " " + full) + end;
     }
 
@@ -563,7 +558,7 @@ final class MessageText {
         int report = VHF_REPORT_BASE + r.get(VHF_REPORT_BITS), serial = r.get(VHF_SERIAL_BITS), grid = r.get(GRID6_BITS);
         if (grid >= MAX_GRID6) return null;
         String a = isHashOf(myCall, hash12, HASH12) ? "<" + myCall + ">" : calls.find(hash12, HASH12);
-        return format("%s %s %s%d%04d %s", a, calls.find(hash22, HASH22), roger ? "R " : "", report, serial, unpackGrid6(grid, SUBSQUARES));
+        return format("%s %s %s%d%04d %s", a, calls.find(hash22, HASH22), roger ? WORD_R_SP : "", report, serial, unpackGrid6(grid, SUBSQUARES));
     }
 
     // ---- a-priori information --------------------------------------------------------------
@@ -576,8 +571,8 @@ final class MessageText {
         String start = (isStandardCall(myCall) ? myCall : "<" + myCall + ">") + " " + (hisCall.isEmpty() ? AP_DUMMY_CALL : hisCall) + " ";
         for (int type : AP_TYPES[qsoState]) {
             boolean needsHim = type != AP_CQ && type != AP_MYCALL;
-            String message = type == AP_CQ ? "CQ K1ABC FN42" : start + (type == AP_73 ? "73" : type == AP_RR73 ? "RR73" : "RRR");
-            if (type != AP_CQ && (myCall.isEmpty() || i3(pack(start + "RRR", calls)) != I3_STANDARD)) continue;
+            String message = type == AP_CQ ? ANY_CQ : start + (type == AP_73 ? WORD_73 : type == AP_RR73 ? WORD_RR73 : WORD_RRR);
+            if (type != AP_CQ && (myCall.isEmpty() || i3(pack(start + WORD_RRR, calls)) != I3_STANDARD)) continue;
             if (needsHim && !isCall(hisCall)) continue;
             int first = type == AP_CQ || type == AP_MYCALL ? AP_CALL_BITS : type == AP_BOTH_CALLS ? 2*AP_CALL_BITS : MSG_BITS;
             byte[] known = new byte[LDPC_N];

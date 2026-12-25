@@ -200,6 +200,9 @@ final class Constants {
     static final int HASH22 = 22;
     static final int MAX_CALLS = 1000;                      // callsigns with a 22-bit hash
     static final long HASH_MULTIPLIER = 47055833459L;
+    static final int HASHED_MIN_LEN = 5;                    // a callsign of 3 characters in < >
+    static final int HASH_FILE_FIELDS = 3;                  // hash size, hash, callsign
+    static final String HASH_FILE_NUMBER = "[0-9]{1,9}";
     static final String HASH_CHARS = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/";
     static final String HASH_FILE_HEADER = "# express8c hashtable v1"; // the same file as the C version's
 
@@ -208,8 +211,33 @@ final class Constants {
     static final String CALL_CHARS_3 = "0123456789";
     static final String CALL_CHARS_4 = " ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     static final String FREE_TEXT_CHARS = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?";
+    static final String[] CALL_ALPHABETS = {CALL_CHARS_1, CALL_CHARS_2, CALL_CHARS_3, CALL_CHARS_4, CALL_CHARS_4, CALL_CHARS_4};
+    static final String NOT_IN_CALLS = ".+-?";
+    static final int DIGIT_BASE = 10;
+    static final int ALNUM_BASE = 36;                       // a digit or a letter
+    static final int HEX_BASE = 16;
+    static final int HEX_BITS = 4;
+
+    // words with a meaning
+    static final String WORD_CQ = "CQ";
+    static final String WORD_CQ_SP = "CQ ";
+    static final String WORD_CQ_MOD = "CQ_";                // CQ with a modifier: "CQ DX" becomes CQ_DX
+    static final String WORD_DE = "DE";
+    static final String WORD_QRZ = "QRZ";
+    static final String WORD_RRR = "RRR";
+    static final String WORD_RR73 = "RR73";
+    static final String WORD_73 = "73";
+    static final String WORD_R = "R";
+    static final String WORD_R_SP = "R ";
+    static final String WORD_TU = "TU;";
+    static final String WORD_TU_SP = "TU; ";
+    static final String WORD_RR73_NEXT = "RR73;";           // DXpedition: one gets RR73, the next a report
     static final String UNKNOWN_CALL = "<...>";
     static final String PLACEHOLDER_CALL = "QU1RK";
+    static final String BAD_CQ = "CQ <";
+    static final String ANY_CQ = "CQ K1ABC FN42";           // any message that starts with CQ
+    static final String SUFFIX_P = "/P";
+    static final String SUFFIX_R = "/R";
 
     // ==== 5  message fields ======================================================
 
@@ -242,8 +270,19 @@ final class Constants {
     static final int TOKEN_CQ_ABC = 1003;                   // CQ with 1 to 4 letters ...
     static final int TOKEN_CQ_ABC_LAST = 532443;
     static final int CALL58_BITS = 58;                      // a whole callsign
+    static final int CALL_AREA_MIN = 2;                     // place of the digit of a standard callsign: 2nd ...
+    static final int CALL_AREA_MAX = 3;                     //   ... or 3rd character
+    static final int CALL_SUFFIX_MAX = 3;                   // letters after it
+    static final String CQ_NUM_FORM = "[0-9]{3}";           // what follows CQ_
+    static final String CQ_ABC_FORM = "[A-Z]{1,4}";
+    static final int CQ_ABC_LEN = 4;
 
     // grid locators
+    static final int GRID4_LEN = 4;
+    static final int GRID6_LEN = 6;
+    static final int GRID_FIELDS = 18;                      // A to R
+    static final char GRID_FIELD_LAST = 'R';
+    static final char GRID_SUBSQUARE_LAST = 'X';
     static final int GRID4_BITS = 15;
     static final int GRID6_BITS = 25;
     static final int MAX_GRID4 = 32400;                     // 18*18*10*10; larger values are reports
@@ -252,6 +291,7 @@ final class Constants {
     static final int SUBSQUARES_OPT = 25;                   //   ... or none
 
     // reports, after MAX_GRID4
+    static final String REPORT_FORM = "R?[+-].*";
     static final int REPORT_BLANK = 1;
     static final int REPORT_RRR = 2;
     static final int REPORT_RR73 = 3;
@@ -263,6 +303,21 @@ final class Constants {
     static final int REPORT_WRAP_MIN = -50;
     static final int REPORT_WRAP_MAX = -31;
 
+    // words of each kind of message; those with one more for R have it as the last
+    static final int DXP_WORDS = 5;
+    static final int FD_WORDS_MIN = 4;
+    static final int FD_WORDS_MAX = 5;
+    static final int WSPR_WORDS = 2;
+    static final int WSPR_WORDS_GRID = 3;
+    static final int STD_WORDS_MIN = 2;
+    static final int STD_WORDS_MAX = 4;
+    static final int RTTY_WORDS = 4;                        // without TU; and R
+    static final int RTTY_WORDS_MAX = 6;
+    static final int NONSTD_WORDS_MIN = 2;
+    static final int NONSTD_WORDS_MAX = 3;
+    static final int VHF_WORDS_MIN = 4;
+    static final int VHF_WORDS_MAX = 5;
+
     static final int DXP_REPORT_BITS = 5;                   // DXpedition: (dB + 30)/2
     static final int DXP_REPORT_OFFSET = 30;
     static final int DXP_REPORT_MAX = 31;
@@ -271,12 +326,32 @@ final class Constants {
     static final int FD_TX_MAX = 32;
     static final int FD_CLASS_BITS = 3;
     static final int FD_SECTION_BITS = 7;
+    static final String FD_ENTRY_FORM = "[0-9]{1,2}[A-H]";
+    /** The sections of ARRL Field Day. */
+    static final String SECTIONS =
+        "AB AK AL AR AZ BC CO CT DE EB EMA ENY EPA EWA GA GH IA ID IL IN KS KY LA LAX NS MB MDC ME MI MN MO "
+        + "MS MT NC ND NE NFL NH NL NLI NM NNJ NNY TER NTX NV OH OK ONE ONN ONS OR ORG PAC PR QC RI SB SC SCV "
+        + "SD SDG SF SFL SJV SK SNJ STX SV TN UT VA VI VT WCF WI WMA WNY WPA WTX WV WWA WY DX PE NB";
+    /** The states and provinces of RTTY Roundup. X01 to X99 follow. */
+    static final String STATES =
+        "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC "
+        + "ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY NB NS QC ON MB SK AB BC NWT NF LB NU YT PEI DC DR "
+        + "FR GD GR OV ZH ZL";
+    static final String RTTY_OTHER = "X%02d";
+    static final int RTTY_OTHER_MAX = 99;
     static final int TELEMETRY_DIGITS = 18;                 // hexadecimal
     static final int TELEMETRY_GROUP = 6;
     static final int[] TELEMETRY_BITS = {23, 24, 24};
+    static final String TELEMETRY_FORM = "[0-9A-F]{1,18}";
     static final int WSPR_DBM_BITS = 5;                     // WSPR-type messages
     static final int WSPR_DBM_MAX = 60;
     static final double WSPR_DBM_SCALE = 0.3;
+    static final String WSPR_DBM_FORM = "[0-9]{1,2}";
+    static final String WSPR_CALL_FORM = "[0-9A-Z]+/[0-9A-Z]+";
+    static final int WSPR_CALL_MIN = 5;                     // length of a callsign with a prefix or suffix
+    static final int WSPR_CALL_MAX = 10;
+    static final int WSPR_AFFIX_LEN = 3;                    // characters of a prefix or suffix
+    static final int WSPR_SUFFIX_2_LEN = 2;                 // a suffix of 3 characters ends with a digit, a shorter one need not
     static final int WSPR_PREFIX_BITS = 16;
     static final int WSPR_PREFIXES = 46656;                 // 36^3; larger values are suffixes
     static final int WSPR_KIND_BIT = 48;                    // two bits that tell the kinds apart
@@ -284,9 +359,12 @@ final class Constants {
     static final int RTTY_REPORT_BITS = 3;
     static final int RTTY_REPORT_MAX = 7;
     static final int RTTY_REPORT_BASE = 529;                // 529 to 599 are sent as 0 to 7
+    static final int RTTY_REPORT_STEP = 10;
+    static final String RTTY_REPORT_FORM = "5[2-9]9";
     static final int RTTY_EXCH_BITS = 13;
     static final String[] NONSTD_ENDS = {"", " RRR", " RR73", " 73"};     // nonstandard callsigns
     static final int NONSTD_REPORT_BITS = 2;
+    static final int NONSTD_CQ_MIN = 5;                     // length of the shortest nonstandard callsign after CQ
     static final int VHF_EXCH_MIN = 520001;                 // EU VHF contest: a report of 52 to 59 and a serial number
     static final int VHF_EXCH_MAX = 594095;
     static final int VHF_EXCH_DIV = 10000;
@@ -304,10 +382,88 @@ final class Constants {
     static final int BASEBAND_MULTIFT8 = 235;
     static final int SPACING_DEFAULT = 55;                  // Hz
     static final int MULTIFT8_MAX_MESSAGES = 254;
+
+    // ==== 7  command line, files and exit codes ==================================
+
+    static final String CMD_DECODE = "decode";
+    static final String CMD_ENCODE = "encode";
+    static final String STD_STREAM = "-";                   // standard input or output
+    static final String OPT_SHORT = "-";                    // before the letter of an option
+    static final String OPT_LONG = "--";                    // before the name of an option; alone it ends the options
+    static final String VALUE_NUMBER = "N";                 // kinds of option value, as the help shows them
+    static final String VALUE_REAL = "F";
+    static final String VALUE_ON = "on";
+    static final String VALUE_OFF = "off";
+    static final String WHOLE_FORM = "[0-9]{1,9}";
+    static final double NS_TO_S = 1e-9;
+
+    // decoder
+    static final String OPT_PNG = "--png";
+    static final String OPT_PNG_FILE = "--png=";
+    static final String OPT_REFINE_FIX = "--refine-fix";
+    static final String OPT_THREADS = "--threads";
+    static final String OPT_THREADS_VALUE = "--threads=";
+    static final String DEPTH_FORM = "[1-3]";
+    static final String THREADS_FORM = "[0-9]{1,6}";
+    static final String EXT_WAV_FORM = "(?i)(?<=.)\\.wav$";
+    static final String EXT_PNG = ".png";
+    static final String CSV_HEADER = "filename, index, message, sync, SNR, dr, freq, nap, qual\n";
+    static final String CSV_SEPARATOR = ", ";
+    static final String ENV_SPECTROGRAM = "FT8_SPECTROGRAM";
+    static final String ENV_SPEC_FMIN = "FT8_SPEC_FMIN";
+    static final String ENV_SPEC_FMAX = "FT8_SPEC_FMAX";
+    static final String ENV_SPEC_MIN = "FT8_SPEC_MIN";
+    static final String ENV_SPEC_MAX = "FT8_SPEC_MAX";
+    static final String ENV_SPEC_ROWPX = "FT8_SPEC_ROWPX";
+    static final String ENV_SPEC_FLATTIME = "FT8_SPEC_FLATTIME";
+    static final String ENV_SPEC_MARKS = "FT8_SPEC_MARKS";
+    static final String ENV_SPEC_BOX = "FT8_SPEC_BOX";
+    static final String ENV_SPEC_LABELS = "FT8_SPEC_LABELS";
+    static final String ENV_SPEC_RULER = "FT8_SPEC_RULER";
+    static final String ENV_SPEC_SYNC = "FT8_SPEC_SYNC";
+    static final String ENV_SPEC_SYNCMAX = "FT8_SPEC_SYNCMAX";
+    static final String ENV_SPEC_SYNCH = "FT8_SPEC_SYNCH";
+    static final String ENV_SPEC_DEBUG = "FT8_SPEC_DEBUG";
+
+    // encoder
+    static final String CMD_FT8 = "ft8";
+    static final String CMD_MULTIFT8 = "multift8";
+    static final String OPT_HELP = "help";
+    static final String OPT_HELP_LONG = "--help";
+    static final String OPT_HELP_SHORT = "-h";
+    static final String OPT_VERBOSE = "verbose";
+    static final String OPT_SAMPLE_RATE = "sample-rate";
+    static final String OPT_BASEBAND = "baseband";
+    static final String OPT_SPEEDUP = "speedup";
+    static final String OPT_SINGLE_CHANNEL = "single-channel";
+    static final String OPT_SPACING = "spacing";
+    static final String ARG_OUTPUT = "output-file-name";
+    static final String ARG_SOURCE = "source-file-name";
+    static final String ARG_MESSAGE = "message";
+    static final int SPEEDUP_DEFAULT = 1;
+    static final int SPEEDUP_MAX = Integer.MAX_VALUE/RATE_HIGH;
+    static final int WORDS_NEEDED = 2;                      // the output file, and the message or its file
+
+    // WAV files
+    static final String WAV_RIFF = "RIFF";
+    static final String WAV_WAVE = "WAVE";
+    static final String WAV_FMT = "fmt ";
+    static final String WAV_DATA = "data";
+    static final int WAV_TAG_LEN = 4;
+    static final int WAV_RIFF_LEN = 12;                     // RIFF, size, WAVE
+    static final int WAV_CHUNK_LEN = 8;                     // tag, size
+    static final int WAV_FMT_LEN = 16;
+    static final int WAV_FMT_CHANNELS = 2;                  // byte offsets in the fmt chunk
+    static final int WAV_FMT_RATE = 4;
+    static final int WAV_FMT_BITS = 14;
+    static final int WAV_HEADER_LEN = 44;
+    static final short WAV_PCM = 1;
+    static final int WAV_MONO = 1;
+    static final short SAMPLE_BITS = 16;
+    static final int SAMPLE_BYTES = 2;
     static final int SAMPLE_MAX = 32767;
 
-    // ==== 7  exit codes of the programs ==========================================
-
+    // exit codes
     static final int EXIT_OK = 0;
     static final int EXIT_BAD_INPUT = 1;                    // decoder: the WAV; encoder: an option
     static final int EXIT_USAGE = 2;
@@ -319,11 +475,21 @@ final class Constants {
 
     // ==== 8  spectrogram =========================================================
 
+    // default settings
+    static final double LOW_FREQUENCY = 0;                  // Hz
+    static final double HIGH_FREQUENCY = 4000;
+    static final double DARKEST_DB = -8;                    // relative to the noise
+    static final double BRIGHTEST_DB = 24;
+    static final int ROW_PIXELS = 2;
+    static final double SYNC_MAXIMUM = 6;
+    static final int SYNC_HEIGHT = 90;
+
     // noise reference
     static final double P10_TO_MEAN = 1/0.105361;           // 10th percentile of noise power to its mean
     static final double MEDIAN_DB = 1.6;                    // median of noise, dB below the mean
     static final double SILENT_ROW = 1e-6;                  // a row is silent below this share of the median
     static final int MIN_ROWS = 8;
+    static final int MIN_FFTS = 4;                          // recordings shorter than this are drawn whole
     static final int NOISE_QUANTILE = 10;                   // 1/10
     static final double TINY_POWER = 1e-20;
 
@@ -338,6 +504,7 @@ final class Constants {
     static final int LABEL_STEP = 20;
     static final int LABEL_GAP = 4;
     static final int LABEL_CHARS = 39;
+    static final int LABEL_EDGE = 3;                        // a label is this much narrower than the picture
     static final int SYNC_DIM = 3;                          // the background of the sync curve is 1/3 as bright
     static final int SYNC_DASH = 3;
     static final int SYNC_MIN_HEIGHT = 8;
@@ -356,11 +523,30 @@ final class Constants {
     static final int COL_BOX = 253;
     static final int COL_SYNC = 254;
     static final int COL_THRESHOLD = 255;
+    static final int RGB = 3;
+    /** From navy over blue, grey and yellow to red: position, red, green, blue. */
+    static final double[][] GRADIENT = {{0, 0, 0, 36}, {0.18, 8, 16, 150}, {0.38, 22, 36, 210}, {0.55, 70, 110, 205},
+        {0.66, 170, 185, 190}, {0.76, 236, 232, 120}, {0.86, 255, 224, 40}, {0.94, 255, 150, 10}, {1, 214, 26, 20}};
+    static final int[] RGB_TICK = {190, 190, 190};
+    static final int[] RGB_TEXT = {255, 255, 255};
+    static final int[] RGB_TEXT_BACK = {12, 12, 28};
+    static final int[] RGB_BOX = {255, 0, 255};
+    static final int[] RGB_SYNC = {255, 255, 255};
+    static final int[] RGB_THRESHOLD = {140, 140, 150};
+
+    // PNG files
+    static final byte[] PNG_SIGNATURE = {(byte)137, 80, 78, 71, 13, 10, 26, 10};
+    static final String PNG_IHDR = "IHDR";
+    static final String PNG_PLTE = "PLTE";
+    static final String PNG_IDAT = "IDAT";
+    static final String PNG_IEND = "IEND";
+    static final byte PNG_BIT_DEPTH = 8;
+    static final byte PNG_COLOR_PALETTE = 3;
 
     // ==== 9  implementation ======================================================
 
     static final int DEFAULT_THREADS = 4;
-    static final String THREADS_VARIABLE = "FT8_NTHREADS";
+    static final String ENV_THREADS = "FT8_NTHREADS";
     static final int LANES = 8;                             // partial sums, see Sums
     static final int EDGES = CHECK_BITS*LDPC_M;             // places in the tables of parity checks
     static final int LEAD_IN = 27000;                       // zeros before the recording: a signal can start earlier
@@ -371,7 +557,68 @@ final class Constants {
     static final int MATCH_TASK = 256;                      //   ... bins of the sync search ...
     static final int SYMBOL_TASK = 8;                       //   ... and symbols
     static final int CODE_WORDS = 3;                        // 64-bit words of a codeword
+    static final int CODE_WORD_SHIFT = 6;                   // bit i is in word i >> CODE_WORD_SHIFT ...
+    static final int CODE_WORD_MASK = Long.SIZE - 1;        //   ... at i & CODE_WORD_MASK
+    static final long LOW_HALF = 0xffffffffL;               // start of a 64x64 bit transposition
     static final int PARITY_BYTES = 11;                     // bytes of its parity bits
+    static final int BYTE_VALUES = 1 << Byte.SIZE;
+    static final int BYTE_MASK = BYTE_VALUES - 1;
     static final float OSD_ROUNDING = 1.0001f;              // sums within this factor are compared exactly
     static final int INDEX_BITS = 11;                       // sorting, see Ranking
+    static final int FLOAT_SIGN_BIT = 0x80000000;
+
+    // ==== 10  mathematics ========================================================
+
+    static final float HALF_SQRT2 = 0.70710678f;            // cos 45
+    static final float DB_PER_BEL = 10f;                    // dB = 10 log10(ratio) ...
+    static final float BEL_PER_DB = 0.1f;                   //   ... and ratio = 10^(dB/10)
+    static final float PERCENT = 0.01f;
+
+    // tanh x = x (P1 + P3 x^2 + ... + P13 x^12)/(Q0 + Q2 x^2 + Q4 x^4 + Q6 x^6) for |x| <= TANH_LIMIT; beyond it tanh is 1 to
+    // float accuracy
+    static final float TANH_LIMIT = 7.90531110763549805f;
+    static final float TANH_P1 = 4.89352455891786e-03f;
+    static final float TANH_P3 = 6.37261928875436e-04f;
+    static final float TANH_P5 = 1.48572235717979e-05f;
+    static final float TANH_P7 = 5.12229709037114e-08f;
+    static final float TANH_P9 = -8.60467152213735e-11f;
+    static final float TANH_P11 = 2.00018790482477e-13f;
+    static final float TANH_P13 = -2.76076847742355e-16f;
+    static final float TANH_Q0 = 4.89352518554385e-03f;
+    static final float TANH_Q2 = 2.26843463243900e-03f;
+    static final float TANH_Q4 = 1.18534705686654e-04f;
+    static final float TANH_Q6 = 1.19825839466702e-06f;
+
+    // atanh in straight pieces, as in WSJT-X: (x - offset)/slope between the limits, and ATANH_MAX above the last one
+    static final float ATANH_LIMIT_1 = 0.664f;
+    static final float ATANH_LIMIT_2 = 0.9217f;
+    static final float ATANH_LIMIT_3 = 0.9951f;
+    static final float ATANH_LIMIT_4 = 0.9998f;
+    static final float ATANH_OFFSET_2 = 0.4064f;            // the first piece starts at 0
+    static final float ATANH_OFFSET_3 = 0.8378f;
+    static final float ATANH_OFFSET_4 = 0.9914f;
+    static final float ATANH_SLOPE_1 = 0.83f;
+    static final float ATANH_SLOPE_2 = 0.322f;
+    static final float ATANH_SLOPE_3 = 0.0524f;
+    static final float ATANH_SLOPE_4 = 0.0012f;
+    static final float ATANH_MAX = 7f;
+
+    // sine and cosine: x less the nearest multiple of pi/2, which is subtracted in three parts, then a polynomial
+    static final float TWO_OVER_PI = 0.636619772367581f;
+    static final float HALF_PI_A = 1.5703125f;
+    static final float HALF_PI_B = 4.837512969970703e-4f;
+    static final float HALF_PI_C = 7.549789948768648e-8f;
+    static final float SIN_X3 = -1.6666654611e-1f;
+    static final float SIN_X5 = 8.3321608736e-3f;
+    static final float SIN_X7 = -1.9515295891e-4f;
+    static final float COS_X2 = -0.5f;
+    static final float COS_X4 = 4.166664568298827e-2f;
+    static final float COS_X6 = -1.388731625493765e-3f;
+    static final float COS_X8 = 2.443315711809948e-5f;
+    static final int SIGN_SHIFT = 30;                       // from bit 1 to the sign bit of a float
+
+    // the error function: a power series below ERF_SERIES_END, a continued fraction above it
+    static final double ERF_SERIES_END = 2.5;
+    static final double ERF_PRECISION = 1e-17;              // of the last term
+    static final int ERF_FRACTIONS = 60;
 }

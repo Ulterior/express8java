@@ -184,16 +184,16 @@ final class Subtractor {
     private static void sinCos(float[] x, Scratch my, float[] outR, float[] outI, int at) {
         int[] quarter = my.quarter;
         float[] sin = my.b, cos = my.c;
-        for (int i = 0; i < SYMBOL_SAMPLES; i++) quarter[i] = (int)(x[i]*0.636619772367581f + 0.5f);
+        for (int i = 0; i < SYMBOL_SAMPLES; i++) quarter[i] = (int)(x[i]*TWO_OVER_PI + 0.5f);
         for (int i = 0; i < SYMBOL_SAMPLES; i++) {
-            float k = quarter[i], r = x[i] - k*1.5703125f - k*4.837512969970703e-4f - k*7.549789948768648e-8f, y = r*r;
-            sin[i] = r + r*y*(-1.6666654611e-1f + y*(8.3321608736e-3f + y*-1.9515295891e-4f));
-            cos[i] = 1 - y*0.5f + y*y*(4.166664568298827e-2f + y*(-1.388731625493765e-3f + y*2.443315711809948e-5f));
+            float k = quarter[i], r = x[i] - k*HALF_PI_A - k*HALF_PI_B - k*HALF_PI_C, y = r*r;
+            sin[i] = r + r*y*(SIN_X3 + y*(SIN_X5 + y*SIN_X7));
+            cos[i] = 1 + y*COS_X2 + y*y*(COS_X4 + y*(COS_X6 + y*COS_X8));
         }
         for (int i = 0; i < SYMBOL_SAMPLES; i++) {            // exchanged in odd quarters, with their signs, without branches
             int n = quarter[i], s = Float.floatToRawIntBits(sin[i]), c = Float.floatToRawIntBits(cos[i]), swap = (s ^ c) & -(n & 1);
-            outR[at + i] = Float.intBitsToFloat(c ^ swap ^ (n + 1 & 2) << 30);
-            outI[at + i] = Float.intBitsToFloat(s ^ swap ^ (n & 2) << 30);
+            outR[at + i] = Float.intBitsToFloat(c ^ swap ^ (n + 1 & 2) << SIGN_SHIFT);
+            outI[at + i] = Float.intBitsToFloat(s ^ swap ^ (n & 2) << SIGN_SHIFT);
         }
     }
 

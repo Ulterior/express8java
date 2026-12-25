@@ -10,14 +10,12 @@ import java.util.Arrays;
 final class Ranking {
     private Ranking() { }
 
-    private static final int SIGN = 0x80000000;
-
     /** Fills order with the positions, relative to from, of at most 2048 values, from the smallest to the largest. */
     static void sort(float[] values, int from, int count, int[] order) {
         long[] keys = new long[count];
         for (int i = 0; i < count; i++) {
             float value = values[from + i];
-            int bits = Float.floatToRawIntBits(value), key = Float.isNaN(value) ? -1 : bits < 0 ? ~bits : bits | SIGN;
+            int bits = Float.floatToRawIntBits(value), key = Float.isNaN(value) ? -1 : bits < 0 ? ~bits : bits | FLOAT_SIGN_BIT;
             keys[i] = Integer.toUnsignedLong(key) << INDEX_BITS | i;
         }
         Arrays.sort(keys);

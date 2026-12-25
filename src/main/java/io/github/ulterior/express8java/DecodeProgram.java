@@ -44,20 +44,20 @@ final class DecodeProgram {
         List<String> words = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
-            if (arg.equals("--refine-fix")) refineFix = true;
-            else if (arg.equals("--png")) picture = "";
-            else if (arg.startsWith("--png=")) picture = arg.substring("--png=".length());
-            else if (arg.equals("--threads")) threadsText = ++i < args.length ? args[i] : "";
-            else if (arg.startsWith("--threads=")) threadsText = arg.substring("--threads=".length());
-            else if (arg.length() > 1 && arg.startsWith("-")) throw badUsage("unknown option " + arg);
+            if (arg.equals(OPT_REFINE_FIX)) refineFix = true;
+            else if (arg.equals(OPT_PNG)) picture = "";
+            else if (arg.startsWith(OPT_PNG_FILE)) picture = arg.substring(OPT_PNG_FILE.length());
+            else if (arg.equals(OPT_THREADS)) threadsText = ++i < args.length ? args[i] : "";
+            else if (arg.startsWith(OPT_THREADS_VALUE)) threadsText = arg.substring(OPT_THREADS_VALUE.length());
+            else if (arg.startsWith(OPT_SHORT) && !arg.equals(STD_STREAM)) throw badUsage("unknown option " + arg);
             else words.add(arg);
         }
-        if (System.getenv("FT8_SPECTROGRAM") != null) picture = System.getenv("FT8_SPECTROGRAM");
+        if (System.getenv(ENV_SPECTROGRAM) != null) picture = System.getenv(ENV_SPECTROGRAM);
         if (words.isEmpty()) throw badUsage("");
-        String file = words.get(0), depth = words.size() > 1 ? words.get(1) : "1";
-        if (!depth.matches("[123]")) throw badUsage("depth must be 1, 2 or 3, not " + depth);
-        if (threadsText != null && threads(threadsText) < 1) throw badUsage("--threads needs a whole number from 1 on");
-        int threads = threads(threadsText != null ? threadsText : System.getenv(THREADS_VARIABLE));
+        String file = words.get(0), depth = words.size() > 1 ? words.get(1) : "" + DEPTH_FAST;
+        if (!depth.matches(DEPTH_FORM)) throw badUsage("depth must be 1, 2 or 3, not " + depth);
+        if (threadsText != null && threads(threadsText) < 1) throw badUsage(OPT_THREADS + " needs a whole number from 1 on");
+        int threads = threads(threadsText != null ? threadsText : System.getenv(ENV_THREADS));
 
         short[] samples = read(file);
         Ft8Decoder decoder = threads < 1 ? new Ft8Decoder() : new Ft8Decoder(threads);
@@ -73,10 +73,10 @@ final class DecodeProgram {
         List<Ft8Message> messages = decoder.decode(samples, options);
         messages = messages.subList(0, Math.min(messages.size(), MAX_RESULTS));
 
-        StringBuilder text = new StringBuilder("filename, index, message, sync, SNR, dr, freq, nap, qual\n");
+        StringBuilder text = new StringBuilder(CSV_HEADER);
         for (int i = 0; i < messages.size(); i++) {
             Ft8Message m = messages.get(i);
-            text.append(String.join(", ", file, Integer.toString(i), m.text(), fixed(m.sync(), 1), Integer.toString(m.snr()), fixed(m.timeOffset(), 1),
+            text.append(String.join(CSV_SEPARATOR, file, Integer.toString(i), m.text(), fixed(m.sync(), 1), Integer.toString(m.snr()), fixed(m.timeOffset(), 1),
                 fixed(m.frequency(), 1), Integer.toString(m.aprioriType()), fixed(m.quality(), 2))).append('\n');
         }
         out.print(text);
@@ -89,17 +89,17 @@ final class DecodeProgram {
             }
         }
         if (picture != null) {
-            String name = picture.isEmpty() ? file.replaceFirst("(?i)(?<=.)\\.wav$", "") + ".png" : picture;
+            String name = picture.isEmpty() ? file.replaceFirst(EXT_WAV_FORM, "") + EXT_PNG : picture;
             try {
                 writePicture(name, samples, messages, decoder.sync(), err);
             } catch (IOException error) {
                 err.println("spectrogram: cannot write " + name);
             }
         }
-        err.println(String.format(Locale.ROOT, "elapsed %.3f s", (System.nanoTime() - begin)*1e-9));
+        err.println(String.format(Locale.ROOT, "elapsed %.3f s", (System.nanoTime() - begin)*NS_TO_S));
     }
 
-    private static int threads(String text) { return text != null && text.matches("[0-9]{1,6}") ? Integer.parseInt(text) : 0; }
+    private static int threads(String text) { return text != null && text.matches(THREADS_FORM) ? Integer.parseInt(text) : 0; }
 
     private static Path path(String name) {
         try {
@@ -130,7 +130,7 @@ final class DecodeProgram {
     private static void writePicture(String name, short[] samples, List<Ft8Message> messages, SyncCurve sync, PrintStream err) throws IOException {
         Spectrogram picture = Spectrogram.draw(samples, messages, sync, pictureOptions()).orElse(null);
         if (picture == null) return;
-        String table = System.getenv("FT8_SPEC_DEBUG");
+        String table = System.getenv(ENV_SPEC_DEBUG);
         if (table != null && !table.isEmpty()) {
             List<String> lines = new ArrayList<>();
             for (Spectrogram.Level level : picture.levels()) {
@@ -145,7 +145,7 @@ final class DecodeProgram {
     // ---- settings of the spectrogram from the environment ----------------------------------
 
     private static double number(String name, double standard) {
-        String text = System.getenv("FT8_SPEC_" + name);
+        String text = System.getenv(name);
         if (text == null) return standard;
         try {
             return Double.parseDouble(text);
@@ -157,13 +157,13 @@ final class DecodeProgram {
 
     private static SpectrogramOptions pictureOptions() {
         SpectrogramOptions options = new SpectrogramOptions();
-        boolean marks = isOn("MARKS", true);
+        boolean marks = isOn(ENV_SPEC_MARKS, true);
         return options
-            .lowFrequency(number("FMIN", options.lowFrequency())).highFrequency(number("FMAX", options.highFrequency()))
-            .darkest(number("MIN", options.darkest())).brightest(number("MAX", options.brightest()))
-            .rowPixels((int)number("ROWPX", options.rowPixels())).evenOut(isOn("FLATTIME", options.evenOut()))
-            .boxes(marks && isOn("BOX", options.boxes())).labels(marks && isOn("LABELS", options.labels()))
-            .ruler(isOn("RULER", options.ruler())).syncCurve(isOn("SYNC", options.syncCurve()))
-            .syncMaximum(number("SYNCMAX", options.syncMaximum())).syncHeight((int)number("SYNCH", options.syncHeight()));
+            .lowFrequency(number(ENV_SPEC_FMIN, options.lowFrequency())).highFrequency(number(ENV_SPEC_FMAX, options.highFrequency()))
+            .darkest(number(ENV_SPEC_MIN, options.darkest())).brightest(number(ENV_SPEC_MAX, options.brightest()))
+            .rowPixels((int)number(ENV_SPEC_ROWPX, options.rowPixels())).evenOut(isOn(ENV_SPEC_FLATTIME, options.evenOut()))
+            .boxes(marks && isOn(ENV_SPEC_BOX, options.boxes())).labels(marks && isOn(ENV_SPEC_LABELS, options.labels()))
+            .ruler(isOn(ENV_SPEC_RULER, options.ruler())).syncCurve(isOn(ENV_SPEC_SYNC, options.syncCurve()))
+            .syncMaximum(number(ENV_SPEC_SYNCMAX, options.syncMaximum())).syncHeight((int)number(ENV_SPEC_SYNCH, options.syncHeight()));
     }
 }

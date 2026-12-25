@@ -12,7 +12,7 @@ final class Baseline {
     /** Fits a smooth curve to the lowest tenth of the values in each of 10 parts of a spectrum: count values from
      * power[at] on, which are changed to dB. level[at ...] gets the curve in dB. */
     static void fit(float[] power, float[] level, int at, int count) {
-        for (int i = at; i < at + count; i++) power[i] = 10*(float)Math.log10(power[i]);
+        for (int i = at; i < at + count; i++) power[i] = DB_PER_BEL*(float)Math.log10(power[i]);
         int length = count/BASE_SEGMENTS, middle = count/2, points = 0;
         int[] order = new int[count];
         double[] x = new double[BASE_POINTS], y = new double[BASE_POINTS];
@@ -21,7 +21,7 @@ final class Baseline {
             float limit = 0;
             if (length > 0) {
                 Ranking.sort(power, part, length, order);
-                int rank = Sums.round(length*0.01f*BASE_PERCENTILE);
+                int rank = Sums.round(length*PERCENT*BASE_PERCENTILE);
                 limit = power[part + order[Math.min(Math.max(rank, 1), length) - 1]];
             }
             for (int i = 0; i < length && points < BASE_POINTS; i++) {

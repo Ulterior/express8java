@@ -62,10 +62,7 @@ public final class Spectrogram {
 
     // ---- palette ---------------------------------------------------------------------------
 
-    // a gradient from navy over blue, grey and yellow to red: position, red, green, blue
-    private static final double[][] GRADIENT = {{0, 0, 0, 36}, {0.18, 8, 16, 150}, {0.38, 22, 36, 210}, {0.55, 70, 110, 205},
-        {0.66, 170, 185, 190}, {0.76, 236, 232, 120}, {0.86, 255, 224, 40}, {0.94, 255, 150, 10}, {1, 214, 26, 20}};
-    private static final byte[] PALETTE = new byte[3*PALETTE_SIZE];
+    private static final byte[] PALETTE = new byte[RGB*PALETTE_SIZE];
 
     static {
         for (int i = 0; i < GRADIENT_SIZE; i++) {
@@ -73,20 +70,18 @@ public final class Spectrogram {
             int k = 1;
             while (k < GRADIENT.length - 1 && t > GRADIENT[k][0]) k++;
             double[] a = GRADIENT[k - 1], b = GRADIENT[k];
-            for (int j = 0; j < 3; j++) PALETTE[3*i + j] = (byte)(a[j + 1] + (t - a[0])/(b[0] - a[0])*(b[j + 1] - a[j + 1]) + 0.5);
+            for (int j = 0; j < RGB; j++) PALETTE[RGB*i + j] = (byte)(a[j + 1] + (t - a[0])/(b[0] - a[0])*(b[j + 1] - a[j + 1]) + 0.5);
         }
-        setColour(COL_TICK, 190, 190, 190);
-        setColour(COL_TEXT, 255, 255, 255);
-        setColour(COL_TEXT_BACK, 12, 12, 28);
-        setColour(COL_BOX, 255, 0, 255);
-        setColour(COL_SYNC, 255, 255, 255);
-        setColour(COL_THRESHOLD, 140, 140, 150);
+        setColour(COL_TICK, RGB_TICK);
+        setColour(COL_TEXT, RGB_TEXT);
+        setColour(COL_TEXT_BACK, RGB_TEXT_BACK);
+        setColour(COL_BOX, RGB_BOX);
+        setColour(COL_SYNC, RGB_SYNC);
+        setColour(COL_THRESHOLD, RGB_THRESHOLD);
     }
 
-    private static void setColour(int colour, int red, int green, int blue) {
-        PALETTE[3*colour] = (byte)red;
-        PALETTE[3*colour + 1] = (byte)green;
-        PALETTE[3*colour + 2] = (byte)blue;
+    private static void setColour(int colour, int[] rgb) {
+        for (int j = 0; j < RGB; j++) PALETTE[RGB*colour + j] = (byte)rgb[j];
     }
 
     // ---- drawing ---------------------------------------------------------------------------
@@ -183,7 +178,7 @@ public final class Spectrogram {
         int first = 0, last = audio.length - 1;
         while (first < last && audio[first] == 0) first++;
         while (last > first && audio[last] == 0) last--;
-        if (last - first + 1 < 4*SPEC_FFT) {
+        if (last - first + 1 < MIN_FFTS*SPEC_FFT) {
             first = 0;
             last = audio.length - 1;
         } else {
@@ -218,7 +213,7 @@ public final class Spectrogram {
         double span = options.brightest() - options.darkest() > 0 ? options.brightest() - options.darkest() : 1;
         float[] db = new float[width];
         for (int r = 0; r < rows; r++) {
-            for (int i = 0; i < width; i++) db[i] = (float)(10*Math.log10(Math.max(power[r][i], TINY_POWER)/noise[i]));
+            for (int i = 0; i < width; i++) db[i] = (float)(DB_PER_BEL*Math.log10(Math.max(power[r][i], TINY_POWER)/noise[i]));
             double offset = options.evenOut() ? nth(db, width >> 1) + MEDIAN_DB : 0;
             int at = r*rowPixels*width;
             for (int i = 0; i < width; i++) picture.pixels[at + i] = (byte)(clamp((db[i] - offset - options.darkest())/span, 0, 1)*(GRADIENT_SIZE - 1) + 0.5);
@@ -276,7 +271,7 @@ public final class Spectrogram {
             if (left + size + 1 >= width) left = width - size - 2;
             if (left < 1) {
                 left = 1;
-                if (size > width - 3) text = text.substring(0, Math.min(Math.max((width - 3)/GLYPH_ADVANCE, 0), text.length()));
+                if (size > width - LABEL_EDGE) text = text.substring(0, Math.min(Math.max((width - LABEL_EDGE)/GLYPH_ADVANCE, 0), text.length()));
             }
             fill(left - 1, top - 1, left + text.length()*GLYPH_ADVANCE, Math.min(top + GLYPH_HEIGHT, bottom - 1), COL_TEXT_BACK);
             write(left, top, text, COL_TEXT);
@@ -310,9 +305,6 @@ public final class Spectrogram {
 
     // ---- PNG -------------------------------------------------------------------------------
 
-    private static final byte[] PNG_START = {(byte)137, 80, 78, 71, 13, 10, 26, 10};
-    private static final int BIT_DEPTH = 8, COLOR_PALETTE = 3;
-
     /** The picture as a PNG file.
      *
      * @return the bytes of the file */
@@ -322,7 +314,7 @@ public final class Spectrogram {
             DataOutputStream fields = new DataOutputStream(header);
             fields.writeInt(width);
             fields.writeInt(height);
-            fields.write(new byte[] {BIT_DEPTH, COLOR_PALETTE, 0, 0, 0});
+            fields.write(new byte[] {PNG_BIT_DEPTH, PNG_COLOR_PALETTE, 0, 0, 0});
             try (DeflaterOutputStream zip = new DeflaterOutputStream(data)) {
                 for (int y = 0; y < height; y++) {
                     zip.write(0);                             // no filter
@@ -330,11 +322,11 @@ public final class Spectrogram {
                 }
             }
             DataOutputStream out = new DataOutputStream(file);
-            out.write(PNG_START);
-            writeChunk(out, "IHDR", header.toByteArray());
-            writeChunk(out, "PLTE", PALETTE);
-            writeChunk(out, "IDAT", data.toByteArray());
-            writeChunk(out, "IEND", new byte[0]);
+            out.write(PNG_SIGNATURE);
+            writeChunk(out, PNG_IHDR, header.toByteArray());
+            writeChunk(out, PNG_PLTE, PALETTE);
+            writeChunk(out, PNG_IDAT, data.toByteArray());
+            writeChunk(out, PNG_IEND, new byte[0]);
             return file.toByteArray();
         } catch (IOException error) {                         // not in memory
             throw new UncheckedIOException(error);

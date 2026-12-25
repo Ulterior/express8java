@@ -145,7 +145,7 @@ final class CandidateDecoder {
     /** Bins 0 ... 7 of a DFT of the 32 samples from at on: with n = a + 4b an FFT of 8 points over b for each a, then a sum
      * over a with twiddle factors. */
     private void symbolTones(int at) {
-        final float half = 0.70710678f;
+        final float half = HALF_SQRT2;
         final float[] wr = Tables.TONE_TWIDDLE_R, wi = Tables.TONE_TWIDDLE_I;
         for (int a = 0; a < 4; a++) {
             int p = at + a;
@@ -315,6 +315,6 @@ final class CandidateDecoder {
         float signal = 0;
         for (int k = 0; k < SYMBOLS; k++) signal += power[k*TONES + tones[k]];
         float ratio = signal/noise/SNR_NOISE_SCALE - 1;
-        return 10*(float)Math.log10(ratio > SNR_RATIO_MIN ? ratio : SNR_RATIO_FLOOR) - SNR_BANDWIDTH_DB;
+        return DB_PER_BEL*(float)Math.log10(ratio > SNR_RATIO_MIN ? ratio : SNR_RATIO_FLOOR) - SNR_BANDWIDTH_DB;
     }
 }
