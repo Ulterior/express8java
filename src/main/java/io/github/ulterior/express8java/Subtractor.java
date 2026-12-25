@@ -294,7 +294,9 @@ final class Subtractor {
         float[] rest = estimate.rest, z = estimate.z;
         for (int s = 0; s < SYMBOLS; s++) sumSymbol(audio, at + start, s, estimate, estimate.scratch);
         amplitude(estimate);
-        Arrays.fill(rest, 0);
+        // silence where the signal is outside the recording; after the signal it always is
+        Arrays.fill(rest, 0, Math.min(Math.max(-start, 0), SIGNAL_SAMPLES), 0);
+        Arrays.fill(rest, Math.max(Math.min(SLOT_SAMPLES - start, SIGNAL_SAMPLES), 0), SIGNAL_SAMPLES, 0);
         for (int s = 0; s < SYMBOLS; s++) removeSymbol(audio, at, start, s, estimate, rest, 0, estimate.scratch);
         System.arraycopy(rest, 0, z, 0, 2*half);
         Fft.trial(fix).complexForward(z);

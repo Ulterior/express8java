@@ -93,7 +93,7 @@ final class CandidateDecoder {
         int zero = binOf(freq), last = binOf(freq + BAND_ABOVE*BAUD), first = binOf(freq - BAND_BELOW*BAUD);
         int count = last - first + 1, below = zero - first;                   // the first ones are negative frequencies
         float[] bandR = band.re(), bandI = band.im();
-        Arrays.fill(z, 0);
+        Arrays.fill(z, 2*(count - below), 2*(DOWN_FFT - below), 0);
         for (int q = 0; q < count; q++) {
             int at = 2*(q < below ? DOWN_FFT - below + q : q - below);
             z[at] = bandR[first + q];

@@ -92,8 +92,8 @@ public final class Ft8Decoder {
      * @param options settings
      * @return at most 200 messages, in the order they were decoded */
     public List<Ft8Message> decode(short[] samples, DecodeOptions options) {
-        Arrays.fill(received, 0);
-        for (int i = 0; i < Math.min(samples.length, SLOT_SAMPLES); i++) received[LEAD_IN + i] = samples[i];
+        int length = silenceAfter(samples.length);
+        for (int i = 0; i < length; i++) received[LEAD_IN + i] = samples[i];
         return decode(options);
     }
 
@@ -103,9 +103,16 @@ public final class Ft8Decoder {
      * @param options settings
      * @return the messages */
     public List<Ft8Message> decode(float[] samples, DecodeOptions options) {
-        Arrays.fill(received, 0);
-        for (int i = 0; i < Math.min(samples.length, SLOT_SAMPLES); i++) received[LEAD_IN + i] = samples[i]*SAMPLE_MAX;
+        int length = silenceAfter(samples.length);
+        for (int i = 0; i < length; i++) received[LEAD_IN + i] = samples[i]*SAMPLE_MAX;
         return decode(options);
+    }
+
+    /** Fills up the slot with silence behind the samples; before and after the slot there is always silence. */
+    private int silenceAfter(int samples) {
+        int length = Math.min(samples, SLOT_SAMPLES);
+        Arrays.fill(received, LEAD_IN + length, LEAD_IN + SLOT_SAMPLES, 0);
+        return length;
     }
 
     private static String clean(String call) { return call.strip().toUpperCase(Locale.ROOT); }
