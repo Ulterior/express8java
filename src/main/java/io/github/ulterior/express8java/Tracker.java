@@ -133,8 +133,8 @@ final class Tracker {
         /** By amplitude, then phase and model. */
         final float[][] gain, emitted, turned;
         final float[][] shifted;
-        final float[] wide, sum, scale, half;
-        /** For each symbol the likelihood summed over the tones, by amplitude, phase and model. */
+        final float[] wide, sum, scale, least, half;
+        /** For each symbol the likelihood summed over the tones, times TRACK_SCALE, by amplitude, phase and model. */
         final float[] sums;
         final double[] log, product;
         final float[] evidence;
@@ -153,6 +153,7 @@ final class Tracker {
             wide = new float[3*family.block];
             sum = new float[family.block];
             scale = new float[family.block];
+            least = new float[family.block];
             half = new float[family.block];
             log = new double[family.models.length];
             product = new double[family.models.length];
@@ -365,8 +366,11 @@ final class Tracker {
     private static void add(float[] a, int from, float[] sum, int count) {
         for (int i = 0; i < count; i++) sum[i] += a[from + i];
     }
-    private static void mix(float[] stay, float[] v, float[] share, float[] sum, float[] scale, float[] out, int count) {
-        for (int i = 0; i < count; i++) out[i] = (stay[i]*v[i] + share[i]*sum[i])*scale[i];
+    private static void mix(float[] stay, float[] v, float[] share, float[] sum, float[] least, float[] scale, float[] out, int count) {
+        for (int i = 0; i < count; i++) out[i] = Math.max(stay[i]*v[i] + share[i]*sum[i] - least[i], 0)*scale[i];
+    }
+    private static void scale(float[] v, float[] least, float[] scale, float[] out, int count) {
+        for (int i = 0; i < count; i++) out[i] = Math.max(v[i] - least[i], 0)*scale[i];
     }
     private static void addProducts(float[] a0, float[] a1, float[] a2, float[] a3, float[] b0, float[] b1, float[] b2, float[] b3, float[] sum, int count) {
         for (int i = 0; i < count; i++) sum[i] += a0[i]*b0[i] + a1[i]*b1[i] + (a2[i]*b2[i] + a3[i]*b3[i]);
@@ -383,13 +387,18 @@ final class Tracker {
         for (int count = f.block/2; count >= f.width; count /= 2) add(run.half, count, run.half, count);
     }
 
-    /** The gain one symbol further, or back, from run.emitted to run.gain. The scale for each model is at the start of
+    /** The gain one symbol further, or back, from run.emitted to run.gain. What is less than TRACK_GAIN_MIN becomes 0; taking
+     * this limit from the others as well changes nothing, because they are so much larger. The scale for each model is at the start of
      * run.scale. */
     private static void wander(Run run, boolean back) {
         Family f = run.family;
         int block = f.block;
         float[][] from = run.shifted, taps = f.taps;
-        for (int count = f.width; count < block; count *= 2) System.arraycopy(run.scale, 0, run.scale, count, count);
+        for (int m = 0; m < f.width; m++) run.least[m] = run.scale[m] > 0 ? TRACK_GAIN_MIN/run.scale[m] : 0;
+        for (int count = f.width; count < block; count *= 2) {
+            System.arraycopy(run.scale, 0, run.scale, count, count);
+            System.arraycopy(run.least, 0, run.least, count, count);
+        }
         for (int l = 0; l < f.levels; l++) {
             for (int i = 0; i < 3; i++) System.arraycopy(run.emitted[l], 0, run.wide, i*block, block);
             Arrays.fill(run.turned[l], 0);
@@ -402,12 +411,12 @@ final class Tracker {
             }
         }
         if (f.levels == 1) {
-            multiply(run.turned[0], run.scale, 0, run.gain[0], block);
+            scale(run.turned[0], run.least, run.scale, run.gain[0], block);
             return;
         }
         System.arraycopy(run.turned[0], 0, run.sum, 0, block);
         for (int l = 1; l < f.levels; l++) add(run.turned[l], 0, run.sum, block);
-        for (int l = 0; l < f.levels; l++) mix(f.stay, run.turned[l], f.share, run.sum, run.scale, run.gain[l], block);
+        for (int l = 0; l < f.levels; l++) mix(f.stay, run.turned[l], f.share, run.sum, run.least, run.scale, run.gain[l], block);
     }
 
     /** Through all symbols. Sets the evidence: the log of the probability of the recording against noise alone. */
@@ -432,7 +441,7 @@ final class Tracker {
             for (int m = 0; m < models; m++) {
                 float s = run.half[m] > 0 ? run.half[m] : TINY;
                 run.scale[m] = 1/s;
-                run.product[m] *= s;
+                run.product[m] *= s/(double)TRACK_SCALE;
                 if (run.product[m] < TINY_PRODUCT) {
                     run.log[m] += ln(run.product[m]);
                     run.product[m] = 1;
@@ -464,7 +473,7 @@ final class Tracker {
                     multiply(run.turned[l], run.sums, at + l*block, run.emitted[l], block);
                 }
                 sumStates(run, run.emitted);
-                for (int m = 0; m < models; m++) run.scale[m] = run.half[m] > 0 ? shares[m]/run.half[m] : 0;
+                for (int m = 0; m < models; m++) run.scale[m] = run.half[m] > 0 ? shares[m]*(TRACK_SCALE/run.half[m]) : 0;
                 int to = k*TONE_ROW + f.firstSet*PHASES;
                 for (int l = 0; l < f.levels; l++) {
                     for (int q = 0; q < PHASES; q++) {
@@ -513,7 +522,7 @@ final class Tracker {
                 Family f = run.family;
                 int at = k*f.size, from = f.firstSet*PHASES;
                 for (int row = 0; row < f.levels*PHASES; row++) {
-                    float s = tonesSummed[from + row];
+                    float s = tonesSummed[from + row]*TRACK_SCALE;
                     for (int m = 0; m < f.width; m++) run.sums[at + row*f.width + m] = s;
                 }
             }

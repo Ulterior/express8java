@@ -201,6 +201,10 @@ final class Constants {
     static final float TRACK_SNR_MIN = 0.5f;                // signal to noise in a tone is taken as at least this ...
     static final float TRACK_SNR_MAX = 40f;                 //   ... and at most this
     static final float TRACK_LOG_MIN = -80f;                // logarithm of the least likelihood of a symbol
+    // The numbers of the tracker have to stay above the least normal one, 1e-38, below which processors are very slow. So the
+    // likelihoods, which go down to e^-80, are multiplied by a power of 2, and gains less likely than this are left out.
+    static final float TRACK_SCALE = 0x1p110f;
+    static final float TRACK_GAIN_MIN = 1e-32f;
     static final float TRACK_PULSE = 2.2f;                  // a symbol with this many times the usual noise was hit by a pulse
     static final float TRACK_WEAK_TONES = 6.4f;             // mean noise of the tones but the strongest, in units of one tone
     static final float TRACK_TONE_NOISE_MIN = 0.8f;         // least noise of one tone, relative to the mean
