@@ -1,0 +1,77 @@
+express8java - FT8 decoder and encoder in Java
+https://github.com/Ulterior/express8java
+
+Copyright (C) 2026 Leo, LY1H
+
+This program is free software: you can redistribute it and/or modify it under the
+terms of version 3 of the GNU General Public License, as published by the Free
+Software Foundation. It comes WITHOUT ANY WARRANTY. The full text is in the file
+LICENSE.
+
+
+Where it comes from
+-------------------
+
+express8java is a translation of express8c to Java, made in 2026:
+https://github.com/Ulterior/express8c
+
+express8c is a modified version of express8, an open-source FT8 encoder/decoder by Eric
+Urban (hydrogen18), hosted on Codeberg: https://codeberg.org/hydrogen18/express8
+express8 wraps heavily modified source code from WSJT-X 2.6.1 in a C layer.
+
+WSJT-X is by Joe Taylor, K1JT, and the WSJT Development Group:
+https://wsjt.sourceforge.io
+
+    The algorithms, source code, look-and-feel of WSJT-X and related programs, and
+    protocol specifications for the modes FSK441, FST4, FT8, JT4, JT6M, JT9, JT65,
+    JTMS, QRA64, Q65, MSK144 are Copyright (C) 2001-2023 by one or more of the
+    following authors: Joseph Taylor, K1JT; Bill Somerville, G4WJS; Steven Franke,
+    K9AN; Nico Palermo, IV3NWV; Greg Beam, KI7MT; Michael Black, W9MDB; Edson
+    Pereira, PY2SDR; Philip Karn, KA9Q; and other members of the WSJT Development
+    Group.
+
+
+Libraries in use
+----------------
+
+The Fourier transforms are those of JTransforms by Piotr Wendykier:
+https://github.com/wendykierp/JTransforms
+It needs JLargeArrays, also by Piotr Wendykier, under the same license:
+https://gitlab.com/visnow.org/JLargeArrays
+They are not part of this repository. Gradle downloads them, and the distribution and the
+"-all" jar contain them. Their license, BSD 2-Clause:
+
+    JTransforms
+    Copyright (c) 2007 onward, Piotr Wendykier
+    All rights reserved.
+
+    Redistribution and use in source and binary forms, with or without
+    modification, are permitted provided that the following conditions are met:
+
+    1. Redistributions of source code must retain the above copyright notice, this
+       list of conditions and the following disclaimer.
+    2. Redistributions in binary form must reproduce the above copyright notice,
+       this list of conditions and the following disclaimer in the documentation
+       and/or other materials provided with the distribution.
+
+    THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+    ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+    WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+    DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+    ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+    (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+    LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+    ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+    (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+    SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Additional terms
+----------------
+
+Under section 7(b) and 7(c) of the GNU General Public License, version 3, these terms
+apply to the parts of express8java written by Leo, LY1H:
+
+  - Copies and modified versions must keep the credits in this file, including the
+    links to express8java, express8c, express8 and WSJT-X.
+  - Modified versions must be clearly marked as changed, and must not be presented as
+    the original.

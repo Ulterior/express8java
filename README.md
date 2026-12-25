@@ -1,0 +1,310 @@
+# express8java: FT8 decoder and encoder in Java
+
+express8java decodes 15-second FT8 recordings, makes FT8 signals and draws spectrograms, for Java 17 and later.
+It is plain Java, with no native libraries, and needs no special start options.
+
+![Spectrogram of a recording with 22 decoded messages](https://raw.githubusercontent.com/Ulterior/express8java/main/docs/spectrogram.png)
+
+**Decoding speed comparison** on 2 cores of an Intel Xeon server (virtual machine, 8 GB of memory, Linux x64):
+
+| Project | Depth 1 ST | Depth 2 ST | Depth 3 ST | Depth 1 MT4 | Depth 2 MT4 | Depth 3 MT4 |
+|---|---|---|---|---|---|---|
+| [express8c](https://github.com/Ulterior/express8c) (C) | 17 ms | 33 ms | 69 ms | 10 ms | 20 ms | 39 ms |
+| [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 115 ms | 232 ms | 458 ms | – | – | – |
+| [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 46 ms | 90 ms | 155 ms | 26 ms | 53 ms | 89 ms |
+| [express8java](https://github.com/Ulterior/express8java) (Java 21) | 69 ms | 130 ms | 215 ms | 38 ms | 72 ms | 117 ms |
+| [express8rust](https://github.com/Ulterior/express8rust) (Rust, not released yet) | – | – | – | – | – | – |
+
+ST is 1 thread and MT4 is 4 threads, which share the 2 cores here. The times are averages per 15-second recording over the
+54 test recordings, for the decoding alone, once the program has warmed up. express8js always uses 1 thread.
+
+It is a translation of [express8c](https://github.com/Ulterior/express8c), the C version. On the 54 test
+recordings, both print exactly the same results at every depth. There are also versions in
+[C#](https://github.com/Ulterior/express8net) and [JavaScript](https://github.com/Ulterior/express8js).
+
+**Contents:**
+[Quick start](#quick-start) ·
+[Library](#library) ·
+[Threads](#threads) ·
+[Decoder program](#decoder-program) ·
+[Spectrogram](#spectrogram) ·
+[Encoder program](#encoder-program) ·
+[Build](#build) ·
+[Speed](#speed) ·
+[Tests](#tests) ·
+[License and credits](#license-and-credits)
+
+## Quick start
+
+You need a JDK, version 17 or later, and git. Gradle is downloaded by the first command that uses it.
+
+```sh
+git clone https://github.com/Ulterior/express8java
+cd express8java
+./gradlew installDist
+build/install/express8java/bin/express8java-decode src/test/resources/recordings/240822_182015.wav 2
+```
+
+```
+filename, index, message, sync, SNR, dr, freq, nap, qual
+src/test/resources/recordings/240822_182015.wav, 0, UA3LID RW3DW KO84, 85.9, 4, 0.5, 908.9, 0, 1.00
+src/test/resources/recordings/240822_182015.wav, 1, CQ G0FHM JO02, 26.4, 0, 0.5, 577.6, 0, 1.00
+src/test/resources/recordings/240822_182015.wav, 2, F5OYA/P RX3VF R-09, 22.4, -10, 1.1, 1031.2, 0, 0.92
+...
+```
+
+In the Windows command prompt, write `gradlew installDist` and use `\` in the path of the program.
+
+## Library
+
+Put it into the Maven repository of your computer:
+
+```sh
+./gradlew publishToMavenLocal
+```
+
+and then use it in your own Gradle project:
+
+```groovy
+repositories {
+    mavenLocal()
+    mavenCentral()
+}
+dependencies {
+    implementation 'io.github.ulterior:express8java:1.0.0'
+}
+```
+
+```java
+import io.github.ulterior.express8java.*;
+
+Ft8Decoder decoder = new Ft8Decoder();                // keep it from slot to slot: it remembers callsigns
+
+WavFile slot = WavFile.read(Path.of("slot.wav"));     // 12000 samples per second, mono, 16-bit
+for (Ft8Message m : decoder.decode(slot.samples(), new DecodeOptions().depth(DecodeDepth.NORMAL))) {
+    System.out.printf("%d %.1f %.0f %s%n", m.snr(), m.timeOffset(), m.frequency(), m.text());
+}
+
+float[] audio = Ft8Encoder.encode("CQ G0ABC IO91", 1500, 48000);
+Files.write(Path.of("cq.wav"), WavFile.create(48000, audio));
+```
+
+If you share a program that contains express8java, its [license](#license-and-credits) applies to the whole
+program.
+
+### `decoder.decode(samples, options)`
+
+`samples` is one 15-second slot, from the slot boundary on (seconds 0, 15, 30 or 45): 12000 samples per second
+as `short[]`, or as `float[]` from -1 to 1. A shorter recording is filled up with silence, and a longer one is cut.
+
+| `DecodeOptions` | Default | Meaning |
+|---|---|---|
+| `depth` | `NORMAL` | `FAST`, `NORMAL` or `DEEP`: how hard to search, see [Depth](#depth) |
+| `lowFrequency`, `highFrequency` | 200, 4000 | Band to search in Hz, for the lowest tone of a signal, from 100 to 4910 |
+| `qsoFrequency` | 1500 | Signals within 10 Hz of this frequency are tried first |
+| `refineFix` | `false` | Find a few more signals on busy bands, see [below](#--refine-fix) |
+| `apriori` | `false` | Use what is known about your contact, see below |
+| `myCall`, `hisCall` | | Callsigns, for `apriori` |
+| `qsoState` | `CALLING` | How far the contact has got, for `apriori` |
+
+Each name is a method that sets the value and returns the options, so that calls can be chained. Without an argument
+it returns the value.
+
+`decode` returns a list of messages in the order they were decoded, at most 200:
+
+| `Ft8Message` | Meaning |
+|---|---|
+| `text` | Decoded text |
+| `snr` | Signal-to-noise ratio in dB in 2500 Hz bandwidth, not below -24 |
+| `timeOffset` | Start time in seconds relative to the nominal start, which is 0.5 s into the slot |
+| `frequency` | Frequency of the lowest tone in Hz |
+| `sync` | Strength of the synchronisation tones relative to the noise |
+| `quality` | Near 1 is a clean decode, near 0 or negative is marginal and more likely false |
+| `aprioriType` | Type of a-priori information used, 0 if none |
+
+One decoder can only decode one recording at a time. To decode several at once, use a decoder for each. See also
+[Threads](#threads).
+
+### Known callsigns (`apriori`)
+
+When you wait for an answer, most of the next message is known already. With `apriori` the decoder uses that to
+find weaker signals near `qsoFrequency`:
+
+```java
+decoder.decode(samples, new DecodeOptions().apriori(true).myCall("LY1H").hisCall("K1ABC").qsoFrequency(1210).qsoState(QsoState.ROGER_REPORT));
+```
+
+| `QsoState` | It looks for |
+|---|---|
+| `CALLING` | `CQ`, and messages to you |
+| `REPLYING`, `REPORT` | messages to you, and those from the other station |
+| `ROGER_REPORT`, `ROGERS` | messages from the other station, and exactly `RRR`, `73` and `RR73` |
+| `SIGNOFF` | messages from the other station, `CQ`, and messages to you |
+
+### Other members
+
+| Member | Does |
+|---|---|
+| `Ft8Encoder.encode(message, frequency, sampleRate)` | The audio of a message: 12.64 s, from -1 to 1. Start it 0.5 s after the slot boundary. |
+| `Ft8Encoder.tones(message)` | The 79 tones, 0 to 7 |
+| `WavFile.read(path)`, `WavFile.parse(bytes)` | Reads a mono 16-bit WAV file |
+| `WavFile.create(sampleRate, channels...)` | Makes the bytes of a 16-bit WAV file, one array per channel |
+| `Spectrogram.draw(samples, messages, decoder.sync(), options)` | A [picture](#spectrogram), if there is anything to draw; `toPng()` makes a PNG file of it |
+| `decoder.callsigns().toString()`, `.load(text)` | Save and load the [callsigns](#hashed-callsigns) |
+
+`encode` and `tones` throw an `Ft8MessageException` if FT8 cannot send the text exactly. Its `sent()` is what a
+receiver would show.
+
+## Threads
+
+The decoder uses 4 threads, or fewer if the computer has fewer processors. The number only changes the speed: the
+messages are always the same. To set another one:
+
+| Where | How |
+|---|---|
+| Library | `new Ft8Decoder(2)` |
+| Decoder program | `--threads 2` |
+| Decoder program, for all runs | `FT8_NTHREADS=2` in the environment. `--threads` takes precedence. |
+
+One of the threads is the one that calls `decode`. The others come from the common pool of the JVM, so there is
+nothing to close, and never more of them work than the computer has processors. When you decode several recordings at
+once, one thread for each decoder is usually best.
+
+## Decoder program
+
+```
+express8java-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--refine-fix] [--threads N]
+```
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `<wav>` | required | Recording to decode: mono, 16-bit, 12000 samples per second |
+| `depth` | 1 | 1, 2 or 3: how hard to search |
+| `hashtable_file` | none | Remembers callsigns between runs, see [Hashed callsigns](#hashed-callsigns) |
+| `--png` | off | Draw a [spectrogram](#spectrogram) next to the WAV, with the extension `.png` |
+| `--png=FILE` | off | Draw it to `FILE` |
+| `--refine-fix` | off | Find a few more signals on busy bands |
+| `--threads N` | 4 | Number of [threads](#threads) |
+
+The `--` options can stand anywhere. The others go by position, so to give a callsign file you must also give
+the depth. **The default depth of the program is 1 (`FAST`), that of the library is `NORMAL`.**
+
+One line per message goes to standard output, after a header line. The columns are the members of `Ft8Message`;
+`dr` is `timeOffset`, `nap` is `aprioriType` and `qual` is `quality`. At most 128 messages are printed. The line
+`elapsed ...` and all error messages go to standard error.
+
+### Depth
+
+| Depth | How it works | Decodes in the 54 test recordings |
+|---|---|---|
+| 1, `FAST` | One stage, basic error correction | 343 |
+| 2, `NORMAL` | Three stages, stronger error correction | 403 |
+| 3, `DEEP` | As 2, but also tries weaker candidates and harder error correction | 415 |
+
+### `--refine-fix`
+
+The original decoder has a small error in how it refines the start time of a signal. With this option the decoder
+first does its normal work and then repeats the later stages with the error corrected. New messages are added at
+the end of the list, and the normal results stay the same. It works at depth 2 and 3 and adds 1 message at depth 2
+and 5 at depth 3 in the 54 test recordings.
+
+### Hashed callsigns
+
+FT8 shortens some callsigns to a hash. The decoder can show such a callsign only if it has heard it in full before:
+`<...>` is not known, `<IK8HEQ>` was recognised. To remember callsigns from run to run, give a file name after the
+depth and use the same file for each slot, in order of time. It is created if it does not exist, and has the same
+format as in the C, C# and JavaScript versions.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Decoded, even if no message was found, or the picture or callsign file could not be written |
+| 1 | The WAV file cannot be opened or has the wrong format |
+| 2 | No arguments, an unknown option, or a wrong depth or number of threads |
+
+## Spectrogram
+
+Frequency runs from left to right and time from top to bottom. Each message has a box around its signal and a label
+with its index and text. The white curve at the bottom is the synchronisation strength at each frequency, and the
+dotted line is the threshold for trying to decode.
+
+| `SpectrogramOptions` | Environment variable | Default | Meaning |
+|---|---|---|---|
+| | `FT8_SPECTROGRAM` | | File name. Same as `--png=FILE`, and takes precedence over it. |
+| `lowFrequency`, `highFrequency` | `FT8_SPEC_FMIN`, `FT8_SPEC_FMAX` | 0, 4000 | Frequency range in Hz, up to 6000. One pixel is 3.125 Hz. |
+| `darkest`, `brightest` | `FT8_SPEC_MIN`, `FT8_SPEC_MAX` | -8, 24 | Levels in dB, relative to the noise, of the darkest and brightest colour |
+| `rowPixels` | `FT8_SPEC_ROWPX` | 2 | Height in pixels of each 0.04 s, 1 to 8 |
+| `evenOut` | `FT8_SPEC_FLATTIME` | off | Evens out level changes over time, such as noise bursts |
+| `boxes`, `labels` | `FT8_SPEC_BOX`, `FT8_SPEC_LABELS` | on | Boxes and labels. `FT8_SPEC_MARKS=0` hides both. |
+| `syncCurve` | `FT8_SPEC_SYNC` | on | The curve at the bottom |
+| `syncMaximum`, `syncHeight` | `FT8_SPEC_SYNCMAX`, `FT8_SPEC_SYNCH` | 6, 90 | Value at the top of the curve, and its height in pixels |
+| `ruler` | `FT8_SPEC_RULER` | on | The frequency scale |
+| | `FT8_SPEC_DEBUG` | | File for a table of levels: column, Hz, noise, mean, maximum |
+
+For on and off in the environment, use 1 and 0.
+
+## Encoder program
+
+`ft8` writes one message, and `multift8` writes many at different frequencies:
+
+```
+express8java-encode ft8      [options] <out.wav> <message>
+express8java-encode multift8 [options] <out.wav> <messages.txt>
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `-r`, `--sample-rate N` | 48000 | 12000 or 48000. Use 12000 for the decoder program. |
+| `-b`, `--baseband F` | 1500, `multift8`: 235 | Frequency of the lowest tone in Hz, at least 51 |
+| `--speedup N` | 1 | `ft8` only: plays N times as fast |
+| `-c`, `--single-channel` | off | `multift8` only: all messages in one channel. Without it, each has its own. |
+| `--spacing N` | 55 | `multift8` only: Hz from one message to the next |
+| `-v`, `--verbose` | off | Report what is done |
+
+`-` stands for standard output or input. An existing file is never overwritten.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | The file was written |
+| 1, 2 | Wrong options or arguments, or the output file exists already |
+| 51 | FT8 cannot send the message exactly |
+| 60, 70 | The output cannot be written, the input cannot be read |
+| 255 | No messages, or more than 254 |
+
+## Build
+
+`./gradlew build` runs the tests and makes:
+
+| File | What it is |
+|---|---|
+| `build/libs/express8java-1.0.0-all.jar` | Both programs and all they need in one file: `java -jar express8java-1.0.0-all.jar decode slot.wav 2`, and `encode ...` |
+| `build/distributions/express8java-1.0.0.zip`, `.tar` | Both programs with start scripts for Windows, Linux and macOS |
+| `build/libs/express8java-1.0.0.jar`, `-sources.jar`, `-javadoc.jar` | The library, which needs [JTransforms](https://github.com/wendykierp/JTransforms) 3.2 |
+
+## Speed
+
+The table at the top compares the versions.
+
+The first slots after the start take longer, because the JVM compiles the code while it runs. A run of the decoder
+program for one recording takes 0.35 to 0.55 s in all. Its start scripts switch off the last stage of the JVM's compiler,
+which only pays off in programs that run longer; with `java -jar`, add `-XX:TieredStopAtLevel=1` for the same effect.
+
+## Tests
+
+```sh
+./gradlew test
+```
+
+The 54 recordings are decoded at each depth, with and without `--refine-fix`, and compared with the output of express8c.
+Other tests cover every form of message, the programs and their exit codes. Tested on Linux x64 with Java 17, 21 and 25.
+
+## License and credits
+
+Copyright (C) 2026 Leo, LY1H. License: [GPL v3](LICENSE), without any warranty.
+
+express8java is based on [express8c](https://github.com/Ulterior/express8c), which is based on
+[express8](https://codeberg.org/hydrogen18/express8) by Eric Urban and, through it, on
+[WSJT-X](https://wsjt.sourceforge.io) by Joe Taylor, K1JT, and the WSJT Development Group. The Fourier transforms are
+those of [JTransforms](https://github.com/wendykierp/JTransforms) by Piotr Wendykier. Copies and modified versions must
+keep the credits in [NOTICE](NOTICE).

@@ -1,0 +1,320 @@
+// Part of express8java. License: GPL-3.0-only, see LICENSE; credits and additional terms: see NOTICE.
+package io.github.ulterior.express8java;
+
+import static io.github.ulterior.express8java.Constants.*;
+
+import java.util.Arrays;
+import java.util.List;
+
+/** Demodulates and decodes one candidate. An object is for one thread; several of them work at once and only read what they
+ * share. */
+final class CandidateDecoder {
+    /** A message that is partly known. Known: 1 for each known bit of the codeword. */
+    record Apriori(int type, byte[] bits, byte[] known) { }
+
+    /** What all candidates of a pass share. */
+    record Context(Band band, int depth, Callsigns calls, List<Apriori> apriori, int qsoFreq) { }
+
+    private static final int GROUP = TONES*TONES;             // patterns of two symbols
+
+    private final LdpcDecoder ldpc = new LdpcDecoder();
+    private final float[] z = new float[2*DOWN_FFT], re = new float[DOWN_SAMPLES], im = new float[DOWN_SAMPLES];
+    private final float[] productR = new float[DOWN_SYMBOL], productI = new float[DOWN_SYMBOL];
+    private final float[] y = new float[2*TONES*4], toneR = new float[TONES], toneI = new float[TONES];
+    private final float[] power = new float[SYMBOLS*TONES];   // of each tone of each symbol
+    private final float[] ampR = new float[SYMBOLS*TONES], ampI = new float[SYMBOLS*TONES]; // amplitudes, in the order of the bits they stand for
+    private final float[][] sets = new float[LLR_SETS][LDPC_N];
+    private final float[] certain = new float[LDPC_N];        // soft bits for a-priori decoding
+    private final float[] metrics = new float[3*TONES], pairR = new float[GROUP], pairI = new float[GROUP], pairMost = new float[GROUP];
+    private static final byte[] NONE = new byte[LDPC_N];
+
+    /** Why the last candidate gave no message. */
+    Band.Failure failure;
+
+    /** Returns the signal, or null. noise: its power in a bin of the sync search */
+    Signal decode(Candidate candidate, float noise, Context context) {
+        final int middle = FREQ_OFFSETS/2;
+        float freq = candidate.freq();
+        downsample(context.band, freq);
+        int nominal = (int)Math.floor((candidate.time() + NOMINAL_START)*DOWN_RATE + 0.5f), start = 0, offset = middle;
+        // time within +-50 ms, then frequency within +-2.5 Hz
+        float most = 0;
+        for (int i = nominal - TIME_SEARCH; i <= nominal + TIME_SEARCH; i++) {
+            float s = syncPower(i, middle);
+            if (s > most) { most = s; start = i; }
+        }
+        most = 0;
+        for (int f = 0; f < FREQ_OFFSETS; f++) {
+            float s = syncPower(start, f);
+            if (s > most) { most = s; offset = f; }
+        }
+        if (offset != middle) {
+            freq += (offset - middle)*FREQ_STEP;
+            downsample(context.band, freq);
+        }
+        // time again, within +-20 ms
+        most = -Float.MAX_VALUE;
+        int centre = start;
+        for (int i = centre - TIME_REFINE; i <= centre + TIME_REFINE; i++) {
+            float s = syncPower(i, middle);
+            if (s > most) { most = s; start = i; }
+        }
+        float time = (start - 1)*(1f/DOWN_RATE);
+
+        int good = syncSymbols(start);
+        failure = Band.Failure.SYNC;
+        if (good <= SYNC_REJECT) return null;
+        softBits(start);
+        failure = context.apriori.isEmpty() ? Band.Failure.DECODE : Band.Failure.TRY_AGAIN;
+        for (int pass = 0; pass < LLR_SETS + context.apriori.size(); pass++) {
+            Apriori extra = pass < LLR_SETS ? null : context.apriori.get(pass - LLR_SETS);
+            if (extra != null) {
+                if (extra.type >= AP_BOTH_CALLS && Math.abs(freq - context.qsoFreq) > AP_WIDTH) continue;
+                insertKnown(extra);
+            }
+            if (!ldpc.decode(extra == null ? sets[pass] : certain, extra == null ? NONE : extra.known, context.depth)) continue;
+            byte[] bits = Arrays.copyOf(ldpc.word, MSG_BITS);
+            if (MessageText.unpack(bits, context.calls, false, "", "") == null) continue;
+            byte[] tones = LdpcCode.tones(bits);
+            float snr = snrOf(tones, noise);
+            failure = Band.Failure.TRY_AGAIN;
+            if (good <= SYNC_WEAK && snr < SNR_MIN) return null;              // too weak to be believed
+            return new Signal(bits, tones, freq, time, Math.max(snr, SNR_MIN), candidate.sync(), ldpc.errors, ldpc.distance,
+                extra == null ? 0 : extra.type);
+        }
+        return null;
+    }
+
+    private static int binOf(float freq) { return (int)Math.floor(freq/((float)SAMPLE_RATE/BAND_FFT) + 0.5f); }
+
+    /** Cuts the band freq - 1.5 ... freq + 8.5 tones out of the spectrum of the recording, moves freq to zero and transforms
+     * back: 2812 samples, 200 per second. */
+    private void downsample(Band band, float freq) {
+        int zero = binOf(freq), last = binOf(freq + BAND_ABOVE*BAUD), first = binOf(freq - BAND_BELOW*BAUD);
+        int count = last - first + 1, below = zero - first;                   // the first ones are negative frequencies
+        float[] bandR = band.re(), bandI = band.im();
+        Arrays.fill(z, 0);
+        for (int q = 0; q < count; q++) {
+            int at = 2*(q < below ? DOWN_FFT - below + q : q - below);
+            z[at] = bandR[first + q];
+            z[at + 1] = bandI[first + q];
+        }
+        for (int q = 0; q <= TAPER_BINS; q++) {               // both edges are tapered over 6.25 Hz
+            float t = Tables.TAPER[TAPER_BINS - q];
+            int low = 2*((DOWN_FFT - below + q)%DOWN_FFT), high = 2*(count - 1 - q - below);
+            z[low] *= t;
+            z[low + 1] *= t;
+            z[high] *= t;
+            z[high + 1] *= t;
+        }
+        Fft.CANDIDATE.complexInverse(z, false);
+        float scale = 1/(float)Math.sqrt((float)BAND_FFT*DOWN_FFT);
+        for (int i = 0; i < DOWN_SAMPLES; i++) {
+            re[i] = z[2*i]*scale;
+            im[i] = z[2*i + 1]*scale;
+        }
+    }
+
+    /** Power in the 21 sync tones, if the signal starts at this sample. */
+    private float syncPower(int start, int offset) {
+        float sum = 0;
+        float[] cr = Tables.COSTAS_R[offset], ci = Tables.COSTAS_I[offset];
+        for (int i = 0; i < COSTAS_LEN; i++) {
+            for (int a = 0; a < COSTAS_ARRAYS; a++) {
+                int at = start + (i + a*COSTAS_STEP)*DOWN_SYMBOL;
+                if (at < 0 || at + DOWN_SYMBOL > DOWN_SAMPLES) continue;
+                turnBack(re, im, at, cr, ci, i*DOWN_SYMBOL, productR, productI);
+                float r = Sums.of32(productR, 0), q = Sums.of32(productI, 0);
+                sum += r*r + q*q;
+            }
+        }
+        return sum;
+    }
+
+    /** One symbol times the conjugate of a tone. */
+    private static void turnBack(float[] re, float[] im, int at, float[] cr, float[] ci, int tone, float[] outR, float[] outI) {
+        for (int k = 0; k < DOWN_SYMBOL; k++) {
+            float ar = re[at + k], ai = im[at + k], br = cr[tone + k], bi = ci[tone + k];
+            outR[k] = ar*br + ai*bi;
+            outI[k] = ai*br - ar*bi;
+        }
+    }
+
+    // ---- demodulation ----------------------------------------------------------------------
+
+    /** Bins 0 ... 7 of a DFT of the 32 samples from at on: with n = a + 4b an FFT of 8 points over b for each a, then a sum
+     * over a with twiddle factors. */
+    private void symbolTones(int at) {
+        final float half = 0.70710678f;
+        final float[] wr = Tables.TONE_TWIDDLE_R, wi = Tables.TONE_TWIDDLE_I;
+        for (int a = 0; a < 4; a++) {
+            int p = at + a;
+            float s0r = re[p] + re[p + 16], s0i = im[p] + im[p + 16], d0r = re[p] - re[p + 16], d0i = im[p] - im[p + 16];
+            float s1r = re[p + 4] + re[p + 20], s1i = im[p + 4] + im[p + 20], d1r = re[p + 4] - re[p + 20], d1i = im[p + 4] - im[p + 20];
+            float s2r = re[p + 8] + re[p + 24], s2i = im[p + 8] + im[p + 24], d2r = re[p + 8] - re[p + 24], d2i = im[p + 8] - im[p + 24];
+            float s3r = re[p + 12] + re[p + 28], s3i = im[p + 12] + im[p + 28], d3r = re[p + 12] - re[p + 28], d3i = im[p + 12] - im[p + 28];
+            float ar = s0r + s2r, ai = s0i + s2i, br = s1r + s3r, bi = s1i + s3i, cr = s0r - s2r, ci = s0i - s2i, dr = s1r - s3r, di = s1i - s3i;
+            float mr = (d1r - d3r)*half, mi = (d1i - d3i)*half, pr = (d1r + d3r)*half, pi = (d1i + d3i)*half;
+            float er = d0r + d2i, ei = d0i - d2r, fr = mr + pi, fi = mi - pr, gr = d0r - d2i, gi = d0i + d2r, hr = pi - mr, hi = -pr - mi;
+            put(a, ar + br, ai + bi, wr, wi);
+            put(4 + a, er + fr, ei + fi, wr, wi);
+            put(8 + a, cr + di, ci - dr, wr, wi);
+            put(12 + a, gr + hr, gi + hi, wr, wi);
+            put(16 + a, ar - br, ai - bi, wr, wi);
+            put(20 + a, er - fr, ei - fi, wr, wi);
+            put(24 + a, cr - di, ci + dr, wr, wi);
+            put(28 + a, gr - hr, gi - hi, wr, wi);
+        }
+        for (int k = 0; k < TONES; k++) {
+            int r = 4*k, i = 4*(TONES + k);
+            toneR[k] = y[r] + y[r + 2] + (y[r + 1] + y[r + 3]);
+            toneI[k] = y[i] + y[i + 2] + (y[i + 1] + y[i + 3]);
+        }
+    }
+
+    private void put(int at, float r, float i, float[] wr, float[] wi) {
+        y[at] = r*wr[at] - i*wi[at];
+        y[4*TONES + at] = r*wi[at] + i*wr[at];
+    }
+
+    private void demodulate(int start, int symbol) {
+        int at = start + symbol*DOWN_SYMBOL, o = symbol*TONES;
+        if (at >= 0 && at + DOWN_SYMBOL <= DOWN_SAMPLES) symbolTones(at);
+        else {
+            Arrays.fill(toneR, 0);
+            Arrays.fill(toneI, 0);
+        }
+        for (int t = 0; t < TONES; t++) {
+            power[o + t] = toneR[t]*toneR[t] + toneI[t]*toneI[t];
+            ampR[o + t] = toneR[GRAY_MAP[t]];
+            ampI[o + t] = toneI[GRAY_MAP[t]];
+        }
+    }
+
+    /** Demodulates the sync symbols. Returns how many have their strongest tone in the right place. */
+    private int syncSymbols(int start) {
+        int good = 0;
+        for (int a = 0; a < COSTAS_ARRAYS; a++) {
+            for (int n = 0; n < COSTAS_LEN; n++) {
+                int k = n + a*COSTAS_STEP, best = 0;
+                demodulate(start, k);
+                for (int t = 1; t < TONES; t++) if (power[k*TONES + t] > power[k*TONES + best]) best = t;
+                if (best == COSTAS[n]) good++;
+            }
+        }
+        return good;
+    }
+
+    private static float root(float x) { return (float)Math.sqrt(x); }
+
+    /** The three bits of a tone number: the strongest pattern with the bit set, minus the strongest with it clear, from the
+     * largest power m[at ...] for each value of the number. They go to bits[bit ...], as far as there are data bits. ratio: gets
+     * the same relative to the larger one, or null. */
+    private static void bitMetrics(float[] m, int at, float[] bits, int bit, float[] ratio) {
+        float a01 = Math.max(m[at], m[at + 1]), a23 = Math.max(m[at + 2], m[at + 3]), a45 = Math.max(m[at + 4], m[at + 5]), a67 = Math.max(m[at + 6], m[at + 7]);
+        float a02 = Math.max(m[at], m[at + 2]), a13 = Math.max(m[at + 1], m[at + 3]), a46 = Math.max(m[at + 4], m[at + 6]), a57 = Math.max(m[at + 5], m[at + 7]);
+        bitMetric(root(Math.max(a45, a67)), root(Math.max(a01, a23)), bits, bit, ratio);
+        bitMetric(root(Math.max(a23, a67)), root(Math.max(a01, a45)), bits, bit + 1, ratio);
+        bitMetric(root(Math.max(a13, a57)), root(Math.max(a02, a46)), bits, bit + 2, ratio);
+    }
+
+    private static void bitMetric(float set, float clear, float[] bits, int bit, float[] ratio) {
+        if (bit >= LDPC_N) return;
+        bits[bit] = set - clear;
+        if (ratio == null) return;
+        float larger = Math.max(set, clear);
+        ratio[bit] = larger > 0 ? (set - clear)/larger : 0;
+    }
+
+    /** Scales the soft bits to the same spread. */
+    private static void normalize(float[] soft) {
+        float[] sum = new float[LANES], squares = new float[LANES];
+        for (int i = 0; i < LDPC_N; i++) {
+            sum[i%LANES] += soft[i];
+            squares[i%LANES] += soft[i]*soft[i];
+        }
+        float mean = fold(sum)/LDPC_N, square = fold(squares)/LDPC_N, variance = square - mean*mean;
+        float spread = root(variance > 0 ? variance : square);
+        for (int i = 0; i < LDPC_N; i++) soft[i] = LLR_SCALE*(soft[i]/spread);
+    }
+
+    private static float fold(float[] v) { return Sums.fold(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]); }
+
+    /** Power of all patterns of a group whose last symbol has the amplitude (r, i). Returns the largest; most gets that of
+     * each pattern of the symbols before. */
+    private static float strongest(float[] beforeR, float[] beforeI, int count, float r, float i, float[] most) {
+        float largest = -1;
+        for (int q = 0; q < count; q++) {
+            float a = beforeR[q] + r, b = beforeI[q] + i, p = a*a + b*b;
+            most[q] = Math.max(most[q], p);
+            largest = Math.max(largest, p);
+        }
+        return largest;
+    }
+
+    /** Soft bits from the data symbols: for groups of 1, 2 and 3 symbols, the largest power of the sum of tone amplitudes over
+     * all tone patterns with a bit set, compared with the same for the bit clear. The largest powers are kept per tone of each
+     * symbol, which serves all its bits. A group that runs past the data borrows the next (sync) symbol, as in WSJT-X. */
+    private void softBits(int start) {
+        final int half = DATA_SYMBOLS/2;
+        final float[] m = metrics;
+        for (int h = 0; h < 2; h++) {
+            int first = COSTAS_LEN + h*COSTAS_STEP, bit = h*half*SYMBOL_BITS;
+            for (int k = 0; k < half; k++) demodulate(start, first + k);
+            for (int k = 0; k < half; k++) {
+                int a = (first + k)*TONES;
+                for (int t = 0; t < TONES; t++) m[t] = ampR[a + t]*ampR[a + t] + ampI[a + t]*ampI[a + t];
+                bitMetrics(m, 0, sets[0], bit + SYMBOL_BITS*k, sets[3]);
+            }
+            for (int k = 0; k < half; k += 2) {
+                int a = (first + k)*TONES, b = a + TONES;
+                Arrays.fill(m, 0, 2*TONES, -1);
+                for (int i = 0; i < TONES; i++) {
+                    for (int j = 0; j < TONES; j++) {
+                        float r = ampR[a + i] + ampR[b + j], q = ampI[a + i] + ampI[b + j], p = r*r + q*q;
+                        m[i] = Math.max(m[i], p);
+                        m[TONES + j] = Math.max(m[TONES + j], p);
+                    }
+                }
+                for (int n = 0; n < 2; n++) bitMetrics(m, n*TONES, sets[1], bit + SYMBOL_BITS*(k + n), null);
+            }
+            for (int k = 0; k < half; k += 3) {
+                int a = (first + k)*TONES, b = a + TONES, c = b + TONES;
+                for (int i = 0; i < TONES; i++) {
+                    for (int j = 0; j < TONES; j++) {
+                        pairR[i*TONES + j] = ampR[a + i] + ampR[b + j];
+                        pairI[i*TONES + j] = ampI[a + i] + ampI[b + j];
+                    }
+                }
+                Arrays.fill(pairMost, -1);
+                for (int t = 0; t < TONES; t++) m[2*TONES + t] = strongest(pairR, pairI, GROUP, ampR[c + t], ampI[c + t], pairMost);
+                Arrays.fill(m, 0, 2*TONES, -1);
+                for (int i = 0; i < TONES; i++) {
+                    for (int j = 0; j < TONES; j++) {
+                        m[i] = Math.max(m[i], pairMost[i*TONES + j]);
+                        m[TONES + j] = Math.max(m[TONES + j], pairMost[i*TONES + j]);
+                    }
+                }
+                for (int n = 0; n < 3; n++) bitMetrics(m, n*TONES, sets[2], bit + SYMBOL_BITS*(k + n), null);
+            }
+        }
+        for (float[] set : sets) normalize(set);
+    }
+
+    /** The soft bits with the known ones made certain. */
+    private void insertKnown(Apriori apriori) {
+        float[] received = sets[0];
+        float most = 0;
+        for (float v : received) most = Math.max(most, Math.abs(v));
+        most *= AP_LLR_GAIN;
+        for (int i = 0; i < LDPC_N; i++) certain[i] = apriori.known[i] == 0 ? received[i] : apriori.bits[i] != 0 ? most : -most;
+    }
+
+    /** Signal-to-noise ratio in dB. */
+    private float snrOf(byte[] tones, float noise) {
+        float signal = 0;
+        for (int k = 0; k < SYMBOLS; k++) signal += power[k*TONES + tones[k]];
+        float ratio = signal/noise/SNR_NOISE_SCALE - 1;
+        return 10*(float)Math.log10(ratio > SNR_RATIO_MIN ? ratio : SNR_RATIO_FLOOR) - SNR_BANDWIDTH_DB;
+    }
+}

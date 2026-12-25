@@ -1,0 +1,118 @@
+plugins {
+    id 'java-library'
+    id 'application'
+    id 'maven-publish'
+}
+
+group = 'io.github.ulterior'
+version = '1.0.0'
+description = 'FT8 decoder and encoder in Java'
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation 'com.github.wendykierp:JTransforms:3.2'    // Fourier transforms
+    testImplementation platform('org.junit:junit-bom:5.14.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java {
+    withSourcesJar()
+    withJavadocJar()
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:all', '-Werror']
+}
+
+tasks.named('javadoc') {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    maxHeapSize = '1g'
+}
+
+tasks.withType(Jar).configureEach {
+    from(files('LICENSE', 'NOTICE')) { into 'META-INF' }
+}
+
+tasks.named('jar') {
+    manifest { attributes 'Automatic-Module-Name': 'io.github.ulterior.express8java' }
+}
+
+// ---- the programs ----------------------------------------------------------------------
+
+def programs = 'io.github.ulterior.express8java'
+
+application {
+    applicationName = 'express8java-decode'
+    mainClass = "${programs}.DecodeProgram"
+    // A program that runs for less than a second is faster without the last stage of the compiler.
+    applicationDefaultJvmArgs = ['-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC']
+}
+
+def encodeScripts = tasks.register('encodeScripts', CreateStartScripts) {
+    applicationName = 'express8java-encode'
+    mainClass = "${programs}.EncodeProgram"
+    defaultJvmOpts = application.applicationDefaultJvmArgs
+    classpath = tasks.named('startScripts').get().classpath
+    outputDir = layout.buildDirectory.dir('encodeScripts').get().asFile
+}
+
+distributions {
+    main {
+        distributionBaseName = 'express8java'
+        contents {
+            from(files('LICENSE', 'NOTICE', 'README.md'))
+            from(encodeScripts) { into 'bin' }
+        }
+    }
+}
+
+// One jar with everything in it: java -jar express8java-1.0.0-all.jar decode slot.wav
+def allJar = tasks.register('allJar', Jar) {
+    description = 'Makes one jar with the programs and the library they need.'
+    group = 'build'
+    archiveClassifier = 'all'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest { attributes 'Main-Class': "${programs}.Main" }
+    from(sourceSets.main.output)
+    from({ configurations.runtimeClasspath.collect { zipTree(it) } }) { exclude 'module-info.class', 'META-INF/MANIFEST.MF', 'META-INF/maven/**' }
+}
+
+tasks.named('assemble') { dependsOn allJar }
+
+// ---- the library -----------------------------------------------------------------------
+
+publishing {
+    publications {
+        library(MavenPublication) {
+            from components.java
+            pom {
+                name = 'express8java'
+                description = project.description
+                url = 'https://github.com/Ulterior/express8java'
+                licenses {
+                    license {
+                        name = 'GPL-3.0-only'
+                        url = 'https://www.gnu.org/licenses/gpl-3.0.txt'
+                    }
+                }
+                developers {
+                    developer {
+                        name = 'Leo, LY1H'
+                        url = 'https://github.com/Ulterior'
+                    }
+                }
+                scm { url = 'https://github.com/Ulterior/express8java' }
+            }
+        }
+    }
+}
