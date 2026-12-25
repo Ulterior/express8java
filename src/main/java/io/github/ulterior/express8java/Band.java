@@ -75,14 +75,15 @@ final class Band {
 
     private static int binOf(float freq) { return Math.min(Math.max((int)(freq/SPEC_DF + 0.5f), 0), SPEC_BINS); }
 
-    /** Has the candidate failed before, and has its band not changed since? */
-    boolean wouldFail(Candidate candidate, int depth) {
+    /** Has the candidate failed before, and has its band not changed since? apriori: known bits will be tried, which may succeed
+     * where nothing else did. */
+    boolean wouldFail(Candidate candidate, int depth, boolean apriori) {
         // the demodulator reads 1.5 tones below to 8.5 above, after moving the frequency by up to 2.5 Hz
         int from = Math.max((int)(candidate.freq() - FREQ_SEARCH - BAND_BELOW*BAUD) - 1, 0);
         int to = Math.min((int)(candidate.freq() + FREQ_SEARCH + BAND_ABOVE*BAUD) + 2, BAND_BLOCKS);
         for (int i = last[binOf(candidate.freq())]; i >= 0; i = attempts.get(i).next) {
             Attempt a = attempts.get(i);
-            if (a.freq != candidate.freq() || a.time != candidate.time() || !(a.failure == Failure.SYNC || a.depth == depth)) continue;
+            if (a.freq != candidate.freq() || a.time != candidate.time() || !(a.failure == Failure.SYNC || !apriori && a.depth == depth)) continue;
             double moved = 0;                                 // amplitudes add up at worst
             for (int p = a.pass + 1; p < passes; p++) moved += Math.sqrt(change[p][to] - change[p][from]);
             if (moved*moved <= REUSE_CHANGE*(energy[to] - energy[from])) return true;

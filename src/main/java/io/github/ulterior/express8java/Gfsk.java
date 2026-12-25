@@ -27,7 +27,7 @@ final class Gfsk {
 
     /** The pulse at t, in symbols from its middle. */
     static double pulse(double t) {
-        double c = Math.PI*Math.sqrt(2/Math.log(2))*GFSK_BT;
+        double c = Math.PI*Math.sqrt(2/LN2)*GFSK_BT;
         return 0.5*(erf(c*(t + 0.5)) - erf(c*(t - 0.5)));
     }
 }

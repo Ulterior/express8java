@@ -18,7 +18,8 @@ import java.util.Set;
  * signals from fresh audio; decode what is left. Each decoding stage makes up to 3 passes of search, decode every candidate,
  * subtract the signals found. With refineFix the last two stages are repeated. The second round starts again from the decodes
  * of the first stage, subtracts them with the corrected time refinement, and reports only messages that the first round did
- * not. The first round is not affected by it, so nothing it decodes can be lost.
+ * not. The first round is not affected by it, so nothing it decodes can be lost. With extraDeep the first round has the
+ * corrected refinement and the second round, at depth DEEP, the other one.
  *
  * <p>All candidates of a pass see the same audio, so they are decoded in parallel. Their results are then used in the order of
  * the candidates, so the messages do not depend on the number of threads. */
@@ -43,6 +44,7 @@ public final class Ft8Decoder {
     private final List<Ft8Message> messages = new ArrayList<>();
     private final Set<Integer> mine = new HashSet<>();        // which of them this round knows
     private DecodeDepth depth;
+    private boolean extraDeep;
     private String myCall, hisCall;
     private int low, high, qsoFrequency;
     private SyncCurve sync;
@@ -135,6 +137,8 @@ public final class Ft8Decoder {
     private List<Ft8Message> decode(DecodeOptions options) {
         setBand(options.lowFrequency(), options.highFrequency());
         depth = Objects.requireNonNull(options.depth());
+        extraDeep = options.extraDeep();
+        if (extraDeep && depth == DecodeDepth.FAST) throw new IllegalArgumentException("extraDeep needs depth NORMAL or DEEP");
         qsoFrequency = options.qsoFrequency();
         myCall = clean(options.myCall());
         hisCall = clean(options.hisCall());
@@ -148,12 +152,12 @@ public final class Ft8Decoder {
         System.arraycopy(received, 0, audio, 0, AUDIO_LENGTH);
         if (depth == DecodeDepth.FAST) passes(PASSES_FAST, SYNCMIN_NORMAL, apriori, 0, false);
         else {
-            passes(PASSES_FULL, SYNCMIN_EARLY, List.of(), 0, false);
+            passes(PASSES_FULL, extraDeep ? SYNCMIN_TRACK : SYNCMIN_EARLY, List.of(), 0, false);
             int early = signals.size();
             lastStages(early, apriori, false);
             // The second round would do nothing new if no signal of the first stage is refined.
-            boolean refined = depth == DecodeDepth.DEEP || signals.subList(0, early).stream().anyMatch(s -> !isEarly(s));
-            if (options.refineFix() && refined) lastStages(early, apriori, true);
+            boolean refined = extraDeep || depth == DecodeDepth.DEEP || signals.subList(0, early).stream().anyMatch(s -> !isEarly(s));
+            if ((options.refineFix() || extraDeep && depth == DecodeDepth.DEEP) && refined) lastStages(early, apriori, true);
         }
         return List.copyOf(messages);
     }
@@ -164,18 +168,18 @@ public final class Ft8Decoder {
     /** The middle and the full stage.
      *
      * @param early how many signals the first stage found
-     * @param fix is this the second round? */
-    private void lastStages(int early, List<CandidateDecoder.Apriori> apriori, boolean fix) {
-        boolean deep = depth == DecodeDepth.DEEP;
-        if (deep || !fix) {                                   // else this stage refines nothing, so it is the same in both rounds
+     * @param secondRound is this the second round? */
+    private void lastStages(int early, List<CandidateDecoder.Apriori> apriori, boolean secondRound) {
+        boolean deep = depth == DecodeDepth.DEEP, refine = extraDeep || deep, fix = extraDeep != secondRound;
+        if (refine || !secondRound) {                                   // else this stage refines nothing, so it is the same in both rounds
             System.arraycopy(received, 0, middle, 0, AUDIO_LENGTH);
-            for (Signal s : signals.subList(0, early)) if (isEarly(s)) subtractor.remove(middle, LEAD_IN, s, deep, fix);
+            for (Signal s : signals.subList(0, early)) if (isEarly(s)) subtractor.remove(middle, LEAD_IN, s, refine, fix);
         }
         // continue from there, with the end as received
         System.arraycopy(received, 0, audio, 0, AUDIO_LENGTH);
         System.arraycopy(middle, 0, audio, 0, LEAD_IN + MIDDLE_SAMPLES);
         for (Signal s : signals.subList(0, early)) if (!isEarly(s)) subtractor.remove(audio, LEAD_IN, s, true, fix);
-        passes(PASSES_FULL, deep ? SYNCMIN_DEEP : SYNCMIN_NORMAL, apriori, early, fix);
+        passes(PASSES_FULL, extraDeep ? SYNCMIN_TRACK : deep ? SYNCMIN_DEEP : SYNCMIN_NORMAL, apriori, early, secondRound);
     }
 
     /** Decodes and subtracts the signals in the audio.
@@ -197,8 +201,8 @@ public final class Ft8Decoder {
             if (candidates == null) return;
             if (sync == null) sync = search.curve(threshold);
 
-            candidates.removeIf(candidate -> band.wouldFail(candidate, level));
-            var context = new CandidateDecoder.Context(band, level, callsigns, apriori, qsoFrequency);
+            candidates.removeIf(candidate -> band.wouldFail(candidate, level, !apriori.isEmpty()));
+            var context = new CandidateDecoder.Context(band, level, extraDeep, callsigns, apriori, qsoFrequency);
             Result[] results = new Result[candidates.size()];
             workers.run(results.length, (i, worker) -> {
                 Candidate candidate = candidates.get(i);

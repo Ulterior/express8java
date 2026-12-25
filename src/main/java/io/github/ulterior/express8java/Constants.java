@@ -40,6 +40,7 @@ final class Constants {
     // ==== 2  audio and transforms ================================================
 
     static final double TWO_PI = 2*Math.PI;
+    static final double LN2 = Math.log(2);
     static final int SAMPLE_RATE = 12000;
     static final int SLOT_SAMPLES = 180000;                 // 15 s
     static final int SYMBOL_SAMPLES = 1920;                 // SAMPLE_RATE/BAUD
@@ -113,6 +114,7 @@ final class Constants {
     static final float SYNCMIN_EARLY = 2.0f;                // threshold for candidates
     static final float SYNCMIN_NORMAL = 1.6f;
     static final float SYNCMIN_DEEP = 1.3f;
+    static final float SYNCMIN_TRACK = 1.3f;                // with the channel tracker
     static final int SYNC_LAG_MAX = 62;
     static final int SYNC_LAG_NEAR = 10;
     static final int SYNC_LAG_START = 12;                   // lag 0 is a start 0.5 s into the slot
@@ -160,12 +162,57 @@ final class Constants {
     static final int BP_MIN_ITER = 10;                      //   ... but not before this one
     static final int BP_MIN_CHECKS = 15;                    //   ... nor with so few checks unsatisfied
 
+    static final int BP_LEARNT = 6;                         // the round that tells the channel tracker what it has
+                                                            // learnt. If it does not converge, later ones are
+                                                            // chaotic: rounding would change the messages
+
     // ordered-statistics decoding
-    static final int OSD_TRIES_DEEP = 2;                    // sets of soft bits tried at depth 3
+    static final int OSD_NONE = -1;                         // sets of soft bits tried: no decoding of this kind, ...
+    static final int OSD_ON_BITS = 0;                       //   ... only the ones that were received, ...
+    static final int OSD_TRIES_DEEP = 2;                    //   ... at depth 3 this many from belief propagation ...
+    static final int OSD_MAX_TRIES = 3;                     //   ... and with the channel tracker, too
     static final int OSD_PIVOT_EXTRA = 20;                  // columns past LDPC_K searched for a pivot
     static final int OSD_TEST_BITS = 40;                    // parity bits looked at first ...
     static final int OSD_MAX_ERRORS = 12;                   //   ... and the most errors allowed in them
     static final int OSD_HASH_BITS = 14;                    // parity bits hashed to find triples
+
+    // channel tracker, see Tracker. The gain of the channel is one of TRACK_LEVELS amplitudes and TRACK_PHASES phases.
+    static final int TRACK_LLR = LLR_SETS;                  // number of its set of soft bits
+    static final int TRACK_PHASES = 16;
+    static final int TRACK_LEVELS = 3;
+    static final double TRACK_OFFSET = 0.2;                 // one frequency offset: radians per symbol, 0.2 Hz
+    // Models of the channel: with fast fading, slow fading, a phase that says next to nothing, and no fading.
+    static final float TRACK_FAST_STEP = 0.8f;              // how much the phase wanders per symbol: standard deviation ...
+    static final float TRACK_SLOW_STEP = 0.4f;
+    static final float TRACK_LOOSE_STEP = 3.0f;
+    static final float TRACK_STEADY_STEP = 0.2f;
+    static final float TRACK_FAST_STAY = 0.5f;              //   ... and the probability that the amplitude stays
+    static final float TRACK_SLOW_STAY = 0.7f;
+    static final float TRACK_LOOSE_STAY = 0.5f;
+    static final int TRACK_SLOW_OFFSETS = 1;                // frequency offsets each way
+    static final int TRACK_STEADY_OFFSETS = 5;
+    static final double TRACK_TAP_MIN = 1e-4;               // less likely steps are left out
+    static final int TRACK_ROUNDS = 2;                      // rounds with what the error correction has learnt ...
+    static final float TRACK_FEEDBACK = 0.8f;               //   ... and the share of it that is used
+    static final float TRACK_FEEDBACK_MAX = 8f;
+    static final float TRACK_KNOWN = 20f;                   // log-likelihood ratio of a bit that is known a priori
+    static final int TRACK_OSD_TRIES = 2;
+    static final float TRACK_UNLIKELY = 5f;                 // models this much (e^5) less likely than the best are left out
+    static final float TRACK_SNR_MIN = 0.5f;                // signal to noise in a tone is taken as at least this ...
+    static final float TRACK_SNR_MAX = 40f;                 //   ... and at most this
+    static final float TRACK_LOG_MIN = -80f;                // logarithm of the least likelihood of a symbol
+    static final float TRACK_PULSE = 2.2f;                  // a symbol with this many times the usual noise was hit by a pulse
+    static final float TRACK_WEAK_TONES = 6.4f;             // mean noise of the tones but the strongest, in units of one tone
+    static final float TRACK_TONE_NOISE_MIN = 0.8f;         // least noise of one tone, relative to the mean
+    // what a candidate has to reach: log of its probability against noise alone
+    static final float TRACK_QUICK = 15f;                   // in the quick test
+    static final float TRACK_FIRST = 12f;                   // with the first model
+    static final float TRACK_ALL = 25f;                     // with all models
+    // A message with many errors has to explain the recording better than chance, less a margin, as no model of the channel is
+    // exact: this much, and this share of the evidence for a signal.
+    static final int TRACK_CHECK_ERRORS = 24;
+    static final float TRACK_CHECK_SLACK = 10f;
+    static final float TRACK_CHECK_SHARE = 0.01f;
 
     // a-priori decoding: the types of known message
     static final int AP_CQ = 1;                             // CQ ??? ???
@@ -173,11 +220,14 @@ final class Constants {
     static final int AP_BOTH_CALLS = 3;                     // MyCall DxCall ???
     static final int AP_RRR = 4;                            // MyCall DxCall RRR
     static final int AP_73 = 5;
-    static final int AP_RR73 = 6;
+    static final int AP_RR73 = 6;                           // sent as a locator, as most programs do
+    static final int AP_RR73_REPORT = 7;                    // sent as a report, as WSJT-X does from version 3.3 on;
+                                                            // counts as AP_RR73
     /** The types tried in each state of a contact. */
     static final int[][] AP_TYPES = {
-        {AP_CQ, AP_MYCALL}, {AP_MYCALL, AP_BOTH_CALLS}, {AP_MYCALL, AP_BOTH_CALLS}, {AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73},
-        {AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73}, {AP_BOTH_CALLS, AP_CQ, AP_MYCALL}};
+        {AP_CQ, AP_MYCALL}, {AP_MYCALL, AP_BOTH_CALLS}, {AP_MYCALL, AP_BOTH_CALLS}, 
+        {AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73, AP_RR73_REPORT}, {AP_BOTH_CALLS, AP_RRR, AP_73, AP_RR73, AP_RR73_REPORT},
+        {AP_BOTH_CALLS, AP_CQ, AP_MYCALL}};
     static final int AP_WIDTH = 75;                         // Hz around the QSO frequency
     static final float AP_LLR_GAIN = 1.01f;
     static final int AP_CALL_BITS = 29;                     // a callsign and its /R or /P
@@ -400,7 +450,8 @@ final class Constants {
     // decoder
     static final String OPT_PNG = "--png";
     static final String OPT_PNG_FILE = "--png=";
-    static final String OPT_REFINE_FIX = "--refine-fix";
+    static final String OPT_EXTRA_DEEP = "--extra-deep";
+    static final String OPT_REFINE_FIX = "--refine-fix";    // for command lines made for earlier versions
     static final String OPT_THREADS = "--threads";
     static final String OPT_THREADS_VALUE = "--threads=";
     static final String DEPTH_FORM = "[1-3]";
@@ -572,6 +623,16 @@ final class Constants {
     static final float HALF_SQRT2 = 0.70710678f;            // cos 45
     static final float DB_PER_BEL = 10f;                    // dB = 10 log10(ratio) ...
     static final float BEL_PER_DB = 0.1f;                   //   ... and ratio = 10^(dB/10)
+    static final float TINY = 1e-37f;                       // a probability that is as good as 0, but has a logarithm
+    static final double TINY_PRODUCT = 1e-200;              // products of probabilities go into a logarithm below this
+
+    // e^x = (1 + x' + EXP_X2 x'^2 + ... + EXP_X6 x'^6)^EXP_PARTS with x' = x/EXP_PARTS, for x from -80 to 0
+    static final float EXP_PARTS = 256f;                    // a power of 2: squared 8 times
+    static final float EXP_X2 = 1/2f;
+    static final float EXP_X3 = 1/6f;
+    static final float EXP_X4 = 1/24f;
+    static final float EXP_X5 = 1/120f;
+    static final float EXP_X6 = 1/720f;
     static final float PERCENT = 0.01f;
 
     // tanh x = x (P1 + P3 x^2 + ... + P13 x^12)/(Q0 + Q2 x^2 + Q4 x^4 + Q6 x^6) for |x| <= TANH_LIMIT; beyond it tanh is 1 to

@@ -13,7 +13,7 @@ final class CandidateDecoder {
     record Apriori(int type, byte[] bits, byte[] known) { }
 
     /** What all candidates of a pass share. */
-    record Context(Band band, int depth, Callsigns calls, List<Apriori> apriori, int qsoFreq) { }
+    record Context(Band band, int depth, boolean extraDeep, Callsigns calls, List<Apriori> apriori, int qsoFreq) { }
 
     private static final int GROUP = TONES*TONES;             // patterns of two symbols
 
@@ -27,6 +27,12 @@ final class CandidateDecoder {
     private final float[] certain = new float[LDPC_N];        // soft bits for a-priori decoding
     private final float[] metrics = new float[3*TONES], pairR = new float[GROUP], pairI = new float[GROUP], pairMost = new float[GROUP];
     private static final byte[] NONE = new byte[LDPC_N];
+    // The order of the sets of soft bits. Number 0 is from 1 symbol, which is enough for strong signals. After that of the channel
+    // tracker the rest finds few more, so depth 2 leaves it out.
+    private static final int[] SETS_NORMAL = {0, 1, 2, 3}, SETS_EXTRA = {0, TRACK_LLR}, SETS_EXTRA_DEEP = {0, TRACK_LLR, 1, 2, 3}, SETS_NONE = {};
+
+    private Tracker tracker;                                  // made when it is first needed
+    private final float[] tracked = new float[LDPC_N], learnt = new float[LDPC_N], prior = new float[LDPC_N];
 
     /** Why the last candidate gave no message. */
     Band.Failure failure;
@@ -65,17 +71,31 @@ final class CandidateDecoder {
         failure = Band.Failure.SYNC;
         if (good <= SYNC_REJECT) return null;
         softBits(start);
+        boolean extraDeep = context.extraDeep, deep = context.depth == DEPTH_DEEP;
+        int[] order = SETS_NORMAL;
+        int tries = context.depth == DEPTH_FAST ? OSD_NONE : deep ? OSD_TRIES_DEEP : OSD_ON_BITS;
+        if (extraDeep) {
+            order = deep ? SETS_EXTRA_DEEP : SETS_EXTRA;
+            tries = deep ? OSD_MAX_TRIES : TRACK_OSD_TRIES;
+            if (!trackSignal()) {
+                if (Math.abs(freq - context.qsoFreq) > QSO_NEAR) return null;
+                order = SETS_NONE;                            // near the contact, known bits may still help
+            }
+        }
         failure = context.apriori.isEmpty() ? Band.Failure.DECODE : Band.Failure.TRY_AGAIN;
-        for (int pass = 0; pass < LLR_SETS + context.apriori.size(); pass++) {
-            Apriori extra = pass < LLR_SETS ? null : context.apriori.get(pass - LLR_SETS);
+        for (int pass = 0; pass < order.length + context.apriori.size(); pass++) {
+            Apriori extra = pass < order.length ? null : context.apriori.get(pass - order.length);
+            boolean found;
             if (extra != null) {
                 if (extra.type >= AP_BOTH_CALLS && Math.abs(freq - context.qsoFreq) > AP_WIDTH) continue;
-                insertKnown(extra);
-            }
-            if (!ldpc.decode(extra == null ? sets[pass] : certain, extra == null ? NONE : extra.known, context.depth)) continue;
+                insertKnown(extra, extraDeep ? trackKnown(extra) : sets[0]);
+                found = ldpc.decode(certain, extra.known, tries, null);
+            } else found = order[pass] == TRACK_LLR ? decodeTracked(tries) : ldpc.decode(sets[order[pass]], NONE, tries, null);
+            if (!found) continue;
             byte[] bits = Arrays.copyOf(ldpc.word, MSG_BITS);
             if (MessageText.unpack(bits, context.calls, false, "", "") == null) continue;
             byte[] tones = LdpcCode.tones(bits);
+            if (extraDeep && ldpc.errors > TRACK_CHECK_ERRORS && !isBelievable(tones, extra == null ? NONE : extra.known)) continue;
             float snr = snrOf(tones, noise);
             failure = Band.Failure.TRY_AGAIN;
             if (good <= SYNC_WEAK && snr < SNR_MIN) return null;              // too weak to be believed
@@ -301,9 +321,51 @@ final class CandidateDecoder {
         for (float[] set : sets) normalize(set);
     }
 
+    // ---- with the channel tracker ----------------------------------------------------------
+
+    /** Is there a signal at all? If so, tracked gets the soft bits of the channel tracker. */
+    private boolean trackSignal() {
+        if (tracker == null) tracker = new Tracker();
+        if (tracker.quickTest(power) < TRACK_QUICK) return false;
+        tracker.prepare(power, ampR, ampI, null);
+        return tracker.trackFirst() >= TRACK_FIRST && tracker.track(null, null, tracked) >= TRACK_ALL;
+    }
+
+    /** Error correction of the soft bits of the tracker. If it fails, what it has learnt about the bits helps the tracker to
+     * tell the tones apart, and it tries again. */
+    private boolean decodeTracked(int tries) {
+        boolean found = ldpc.decode(tracked, NONE, tries, learnt);
+        for (int round = 1; round <= TRACK_ROUNDS && !found; round++) {
+            for (int i = 0; i < LDPC_N; i++) prior[i] = Math.max(Math.min(TRACK_FEEDBACK*(learnt[i] - tracked[i]), TRACK_FEEDBACK_MAX), -TRACK_FEEDBACK_MAX);
+            tracker.track(null, prior, tracked);
+            found = ldpc.decode(tracked, NONE, round == TRACK_ROUNDS ? tries : OSD_NONE, learnt);
+        }
+        return found;
+    }
+
+    /** The soft bits of the tracker with some bits known. Known bits mean known tones, which help it like the sync symbols
+     * do. */
+    private float[] trackKnown(Apriori apriori) {
+        for (int i = 0; i < LDPC_N; i++) prior[i] = apriori.known[i] == 0 ? 0 : apriori.bits[i] != 0 ? TRACK_KNOWN : -TRACK_KNOWN;
+        tracker.prepare(power, ampR, ampI, null);
+        tracker.track(null, prior, tracked);
+        return tracked;
+    }
+
+    /** Is this message a much better explanation of the recording than a random one? The error correction finds some codeword
+     * near any soft bits if it searches long enough. Among 2^77 messages one is by chance better than the average by a factor
+     * of 2^77, so a real one has to be better than that; by less if some bits were known. */
+    private boolean isBelievable(byte[] tones, byte[] known) {
+        int unknown = 0;
+        for (int i = 0; i < MSG_BITS; i++) unknown += 1 - known[i];
+        tracker.prepare(power, ampR, ampI, tones);
+        float message = tracker.track(tones, null, null), any = tracker.track(null, null, null);
+        tracker.prepare(power, ampR, ampI, null);             // as it was
+        return message - any - (float)LN2*unknown >= -TRACK_CHECK_SLACK - TRACK_CHECK_SHARE*any;
+    }
+
     /** The soft bits with the known ones made certain. */
-    private void insertKnown(Apriori apriori) {
-        float[] received = sets[0];
+    private void insertKnown(Apriori apriori, float[] received) {
         float most = 0;
         for (float v : received) most = Math.max(most, Math.abs(v));
         most *= AP_LLR_GAIN;

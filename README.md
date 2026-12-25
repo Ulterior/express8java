@@ -3,6 +3,10 @@
 express8java decodes 15-second FT8 recordings, makes FT8 signals and draws spectrograms, for Java 17 and later.
 It is plain Java, with no native libraries, and needs no special start options.
 
+**New in 1.1: [`--extra-deep`](#--extra-deep)** (`extraDeep` in the library) decodes signals that are about 1 dB
+weaker, and many more next to strong ones. In the 54 test recordings it finds 444 messages instead of 403.
+[Known callsigns](#known-callsigns-apriori) now help with many more signals, too.
+
 ![Spectrogram of a recording with 22 decoded messages](https://raw.githubusercontent.com/Ulterior/express8java/main/docs/spectrogram.png)
 
 **Decoding speed comparison** on 2 cores of an Intel Xeon server (virtual machine, 8 GB of memory, Linux x64):
@@ -53,6 +57,12 @@ src/test/resources/recordings/240822_182015.wav, 2, F5OYA/P RX3VF R-09, 22.4, -1
 ...
 ```
 
+The `2` is the [depth](#depth). To find the most, add [`--extra-deep`](#--extra-deep):
+
+```sh
+build/install/express8java/bin/express8java-decode src/test/resources/recordings/240822_182015.wav 2 --extra-deep
+```
+
 In the Windows command prompt, write `gradlew installDist` and use `\` in the path of the program.
 
 ## Library
@@ -71,7 +81,7 @@ repositories {
     mavenCentral()
 }
 dependencies {
-    implementation 'io.github.ulterior:express8java:1.0.0'
+    implementation 'io.github.ulterior:express8java:1.1.0'
 }
 ```
 
@@ -102,7 +112,7 @@ as `short[]`, or as `float[]` from -1 to 1. A shorter recording is filled up wit
 | `depth` | `NORMAL` | `FAST`, `NORMAL` or `DEEP`: how hard to search, see [Depth](#depth) |
 | `lowFrequency`, `highFrequency` | 200, 4000 | Band to search in Hz, for the lowest tone of a signal, from 100 to 4910 |
 | `qsoFrequency` | 1500 | Signals within 10 Hz of this frequency are tried first |
-| `refineFix` | `false` | Find a few more signals on busy bands, see [below](#--refine-fix) |
+| `extraDeep` | `false` | Decode weaker signals; takes longer and needs depth `NORMAL` or `DEEP`, see [below](#--extra-deep) |
 | `apriori` | `false` | Use what is known about your contact, see below |
 | `myCall`, `hisCall` | | Callsigns, for `apriori` |
 | `qsoState` | `CALLING` | How far the contact has got, for `apriori` |
@@ -128,7 +138,8 @@ One decoder can only decode one recording at a time. To decode several at once, 
 ### Known callsigns (`apriori`)
 
 When you wait for an answer, most of the next message is known already. With `apriori` the decoder uses that to
-find weaker signals near `qsoFrequency`:
+find weaker signals near `qsoFrequency`. In a test with 240 signals at -22.5 dB it decoded 138 instead of 5, and
+together with `extraDeep` 215 instead of 94.
 
 ```java
 decoder.decode(samples, new DecodeOptions().apriori(true).myCall("LY1H").hisCall("K1ABC").qsoFrequency(1210).qsoState(QsoState.ROGER_REPORT));
@@ -173,17 +184,17 @@ once, one thread for each decoder is usually best.
 ## Decoder program
 
 ```
-express8java-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--refine-fix] [--threads N]
+express8java-decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [--threads N]
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `<wav>` | required | Recording to decode: mono, 16-bit, 12000 samples per second |
-| `depth` | 1 | 1, 2 or 3: how hard to search |
+| `depth` | 1, or 2 with `--extra-deep` | 1, 2 or 3: how hard to search, see [Depth](#depth) |
 | `hashtable_file` | none | Remembers callsigns between runs, see [Hashed callsigns](#hashed-callsigns) |
 | `--png` | off | Draw a [spectrogram](#spectrogram) next to the WAV, with the extension `.png` |
 | `--png=FILE` | off | Draw it to `FILE` |
-| `--refine-fix` | off | Find a few more signals on busy bands |
+| `--extra-deep` | off | Decode weaker signals; takes longer, see [below](#--extra-deep) |
 | `--threads N` | 4 | Number of [threads](#threads) |
 
 The `--` options can stand anywhere. The others go by position, so to give a callsign file you must also give
@@ -195,18 +206,47 @@ One line per message goes to standard output, after a header line. The columns a
 
 ### Depth
 
-| Depth | How it works | Decodes in the 54 test recordings |
-|---|---|---|
-| 1, `FAST` | One stage, basic error correction | 343 |
-| 2, `NORMAL` | Three stages, stronger error correction | 403 |
-| 3, `DEEP` | As 2, but also tries weaker candidates and harder error correction | 415 |
+| Depth | How it works | Decodes in the 54 test recordings | 1 thread | 4 threads |
+|---|---|---|---|---|
+| 1, `FAST` | One stage, basic error correction | 343 | 69 ms | 38 ms |
+| 2, `NORMAL` | Three stages, stronger error correction | 403 | 130 ms | 72 ms |
+| 3, `DEEP` | As 2, but also tries weaker candidates and harder error correction | 415 | 215 ms | 117 ms |
+| 2 `--extra-deep` | As 2, and follows the phase of the signals, see [below](#--extra-deep) | 444 | 320 ms | 176 ms |
+| 3 `--extra-deep` | As 3, follows the phase too, and searches one more round | 448 | 528 ms | 290 ms |
 
-### `--refine-fix`
+The times are averages per recording for a decoder that stays in memory, measured like those at the top.
 
-The original decoder has a small error in how it refines the start time of a signal. With this option the decoder
-first does its normal work and then repeats the later stages with the error corrected. New messages are added at
-the end of the list, and the normal results stay the same. It works at depth 2 and 3 and adds 1 message at depth 2
-and 5 at depth 3 in the 54 test recordings.
+### `--extra-deep`
+
+Decodes signals that are about 1 dB weaker, and many more next to strong ones, but takes about 2.5 times as long. The
+normal soft decisions compare tones within groups of up to 3 symbols. With this option the decoder follows the phase
+and strength of a signal through all 79 symbols. It also refines the timing of the signals that it subtracts, and at
+depth 3 it repeats the later stages once more, in another way, to find what is left.
+
+Synthetic signals at depth 2, each decoded with and without the option:
+
+| | Without | `--extra-deep` | Gain |
+|---|---|---|---|
+| Plain noise | 46.5% | 66.6% | +1.2 dB |
+| Slow fading | 73.3% | 81.0% | +1.1 dB |
+| Fast fading | 72.7% | 78.6% | +0.8 dB |
+| Drift up to ±2 Hz | 58.9% | 69.3% | +0.8 dB |
+| Noise pulses | 69.8% | 79.1% | +1.3 dB |
+| Next to a strong signal | 65.2% | 79.2% | – |
+| Busy band | 69.1% | 75.3% | – |
+
+- In the 54 test recordings it finds 41 more messages at depth 2 and 33 more at depth 3, and loses none.
+- It works at depth 2 and 3. If you give no depth, the program uses depth 2.
+- It can lose a signal that the normal decoder finds, but that is rare: of 37,244 synthetic signals it gained 4,085 and
+  lost 36.
+- False decodes in 2,550 synthetic recordings: 9 at depth 2 instead of 3, and 13 at depth 3 instead of 9. In 6,000
+  recordings of noise alone there were none.
+- `--refine-fix` of version 1.0 (`refineFix` in the library) still works by itself. It is the last part of
+  `--extra-deep` at depth 3.
+
+The synthetic signals were measured with the C version, which gives the same results in all 54 test recordings. Its
+[OPTIMIZATIONS.md](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#extra-deep-decoding) has the method
+and all measurements.
 
 ### Hashed callsigns
 
@@ -278,16 +318,16 @@ express8java-encode multift8 [options] <out.wav> <messages.txt>
 
 | File | What it is |
 |---|---|
-| `build/libs/express8java-1.0.0-all.jar` | Both programs and all they need in one file: `java -jar express8java-1.0.0-all.jar decode slot.wav 2`, and `encode ...` |
-| `build/distributions/express8java-1.0.0.zip`, `.tar` | Both programs with start scripts for Windows, Linux and macOS |
-| `build/libs/express8java-1.0.0.jar`, `-sources.jar`, `-javadoc.jar` | The library, which needs [JTransforms](https://github.com/wendykierp/JTransforms) 3.2 |
+| `build/libs/express8java-1.1.0-all.jar` | Both programs and all they need in one file: `java -jar express8java-1.1.0-all.jar decode slot.wav 2`, and `encode ...` |
+| `build/distributions/express8java-1.1.0.zip`, `.tar` | Both programs with start scripts for Windows, Linux and macOS |
+| `build/libs/express8java-1.1.0.jar`, `-sources.jar`, `-javadoc.jar` | The library, which needs [JTransforms](https://github.com/wendykierp/JTransforms) 3.2 |
 
 ## Speed
 
 The table at the top compares the versions.
 
 The first slots after the start take longer, because the JVM compiles the code while it runs. A run of the decoder
-program for one recording takes 0.35 to 0.55 s in all. Its start scripts switch off the last stage of the JVM's compiler,
+program for one recording takes 0.35 to 0.55 s in all, or about 1 s with `--extra-deep`. Its start scripts switch off the last stage of the JVM's compiler,
 which only pays off in programs that run longer; with `java -jar`, add `-XX:TieredStopAtLevel=1` for the same effect.
 
 ## Tests
@@ -296,7 +336,7 @@ which only pays off in programs that run longer; with `java -jar`, add `-XX:Tier
 ./gradlew test
 ```
 
-The 54 recordings are decoded at each depth, with and without `--refine-fix`, and compared with the output of express8c.
+The 54 recordings are decoded at each depth, with and without `--extra-deep` and `--refine-fix`, and compared with the output of express8c.
 Other tests cover every form of message, the programs and their exit codes. Tested on Linux x64 with Java 17, 21 and 25.
 
 ## License and credits

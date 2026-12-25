@@ -30,8 +30,9 @@ class DecoderTest {
 
     /** The 54 recordings against the output of express8c. */
     @ParameterizedTest
-    @CsvSource({"depth1,FAST,false", "depth2,NORMAL,false", "depth3,DEEP,false", "depth2fix,NORMAL,true", "depth3fix,DEEP,true"})
-    void sameAsTheCVersion(String file, DecodeDepth depth, boolean fix) throws IOException {
+    @CsvSource({"depth1,FAST,false,false", "depth2,NORMAL,false,false", "depth3,DEEP,false,false", "depth2fix,NORMAL,false,true", "depth3fix,DEEP,false,true",
+        "depth2extra,NORMAL,true,false", "depth3extra,DEEP,true,false"})
+    void sameAsTheCVersion(String file, DecodeDepth depth, boolean extra, boolean fix) throws IOException {
         List<String[]> expected = Files.readAllLines(RESOURCES.resolve("expected/" + file + ".txt")).stream().map(line -> line.split(", ")).toList();
         List<String> names;
         try (Stream<Path> files = Files.list(RESOURCES.resolve("recordings"))) {
@@ -39,7 +40,7 @@ class DecoderTest {
         }
         assertEquals(54, names.size());
         for (String name : names) {
-            List<Ft8Message> found = new Ft8Decoder().decode(recording(name), at(depth).refineFix(fix));
+            List<Ft8Message> found = new Ft8Decoder().decode(recording(name), at(depth).extraDeep(extra).refineFix(fix));
             List<String[]> rows = expected.stream().filter(row -> row[0].equals(name)).toList();
             assertEquals(rows.stream().map(row -> row[2]).toList(), found.stream().map(Ft8Message::text).toList(), name);
             for (int i = 0; i < rows.size(); i++) {
@@ -58,8 +59,11 @@ class DecoderTest {
     @Test
     void threadsDoNotChangeTheResult() throws IOException {
         short[] samples = recording("241002_075830");
-        List<Ft8Message> one = new Ft8Decoder(1).decode(samples, at(DecodeDepth.DEEP));
-        for (int threads : new int[] {2, 3, 8}) assertEquals(one, new Ft8Decoder(threads).decode(samples, at(DecodeDepth.DEEP)));
+        for (boolean extra : new boolean[] {false, true}) {
+            DecodeOptions options = at(DecodeDepth.DEEP).extraDeep(extra);
+            List<Ft8Message> one = new Ft8Decoder(1).decode(samples, options);
+            for (int threads : new int[] {2, 3, 8}) assertEquals(one, new Ft8Decoder(threads).decode(samples, options));
+        }
     }
 
     @Test
@@ -92,14 +96,28 @@ class DecoderTest {
         Random random = new Random(7);
         DecodeOptions options = new DecodeOptions().apriori(true).myCall("LY1H").hisCall("K1ABC").qsoState(QsoState.ROGER_REPORT);
         final double level = 0.05, snr = -22.5, amplitude = level*Math.sqrt(2*Math.pow(10, snr/10)*2500/6000);
-        long without = 0, with = 0;
-        for (int i = 0; i < 12; i++) {
-            float[] samples = slot(Ft8Encoder.encode("LY1H K1ABC RR73", 1490 + 2*i, Ft8Decoder.SAMPLE_RATE));
+        long[] without = new long[2], with = new long[2];
+        for (int i = 0; i < 24; i++) {
+            float[] samples = slot(Ft8Encoder.encode("LY1H K1ABC RR73", 1490 + i, Ft8Decoder.SAMPLE_RATE));
             for (int k = 0; k < samples.length; k++) samples[k] = (float)(amplitude*samples[k] + level*random.nextGaussian());
-            without += new Ft8Decoder().decode(samples, new DecodeOptions()).size();
-            with += new Ft8Decoder().decode(samples, options).stream().filter(m -> m.text().equals("LY1H K1ABC RR73")).count();
+            for (int extra = 0; extra < 2; extra++) {
+                without[extra] += new Ft8Decoder().decode(samples, new DecodeOptions().extraDeep(extra > 0)).size();
+                with[extra] += new Ft8Decoder().decode(samples, options.extraDeep(extra > 0)).stream().filter(m -> m.text().equals("LY1H K1ABC RR73")).count();
+            }
         }
-        assertTrue(with > without + 2, with + " with, " + without + " without");
+        // The first stage fails without it. If the last one then skipped these signals, only half of them would be found.
+        String counts = Arrays.toString(with) + " with, " + Arrays.toString(without) + " without";
+        assertTrue(with[0] > without[0] + 2 && with[0] >= 14, counts);
+        assertTrue(with[1] > without[1] + 2 && with[1] >= 18, counts);
+    }
+
+    @Test
+    void bothWaysToSendRR73() {
+        List<CandidateDecoder.Apriori> known = MessageText.known("LY1H", "K1ABC", QsoState.ROGER_REPORT.ordinal());
+        List<byte[]> bits = known.stream().filter(a -> a.type() == Constants.AP_RR73).map(CandidateDecoder.Apriori::bits).toList();
+        assertEquals(2, bits.size());
+        assertFalse(Arrays.equals(bits.get(0), bits.get(1)));
+        for (byte[] b : bits) assertEquals("LY1H K1ABC RR73", MessageText.unpack(b, new Callsigns(), false, "", ""));
     }
 
     @Test
@@ -109,7 +127,10 @@ class DecoderTest {
         Arrays.fill(loud, Short.MAX_VALUE);
         for (int i = 0; i < clicks.length; i += 7919) clicks[i] = Short.MAX_VALUE;
         for (short[] samples : List.of(new short[180000], new short[0], few, loud, clicks)) {
-            for (DecodeDepth depth : DecodeDepth.values()) assertEquals(List.of(), new Ft8Decoder().decode(samples, at(depth).refineFix(true)));
+            for (DecodeDepth depth : DecodeDepth.values()) {
+                assertEquals(List.of(), new Ft8Decoder().decode(samples, at(depth).refineFix(true)));
+                if (depth != DecodeDepth.FAST) assertEquals(List.of(), new Ft8Decoder().decode(samples, at(depth).extraDeep(true)));
+            }
         }
     }
 
@@ -128,6 +149,7 @@ class DecoderTest {
     void wrongOptions() {
         DecodeOptions empty = new DecodeOptions().lowFrequency(2000).highFrequency(1000);
         assertThrows(IllegalArgumentException.class, () -> new Ft8Decoder().decode(new short[10], empty));
+        assertThrows(IllegalArgumentException.class, () -> new Ft8Decoder().decode(new short[10], at(DecodeDepth.FAST).extraDeep(true)));
         assertThrows(IllegalArgumentException.class, () -> new Ft8Decoder(0));
         assertThrows(NullPointerException.class, () -> new Ft8Decoder().decode(new short[10], at(null)));
     }

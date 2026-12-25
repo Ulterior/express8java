@@ -577,7 +577,9 @@ final class MessageText {
             int first = type == AP_CQ || type == AP_MYCALL ? AP_CALL_BITS : type == AP_BOTH_CALLS ? 2*AP_CALL_BITS : MSG_BITS;
             byte[] known = new byte[LDPC_N];
             for (int i = 0; i < MSG_BITS; i++) if (i < first || i >= I3_BIT) known[i] = 1;
-            list.add(new CandidateDecoder.Apriori(type, pack(message, calls), known));
+            byte[] bits = pack(message, calls);
+            if (type == AP_RR73_REPORT) bits[I3_BIT - 1] = 1; // the number after that of RRR
+            list.add(new CandidateDecoder.Apriori(type == AP_RR73_REPORT ? AP_RR73 : type, bits, known));
         }
         return list;
     }

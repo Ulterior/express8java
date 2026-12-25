@@ -5,7 +5,7 @@ plugins {
 }
 
 group = 'io.github.ulterior'
-version = '1.0.0'
+version = '1.1.0'
 description = 'FT8 decoder and encoder in Java'
 
 repositories {
@@ -76,7 +76,7 @@ distributions {
     }
 }
 
-// One jar with everything in it: java -jar express8java-1.0.0-all.jar decode slot.wav
+// One jar with everything in it: java -jar express8java-1.1.0-all.jar decode slot.wav
 def allJar = tasks.register('allJar', Jar) {
     description = 'Makes one jar with the programs and the library they need.'
     group = 'build'

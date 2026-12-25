@@ -20,7 +20,7 @@ import java.util.Locale;
 final class DecodeProgram {
     private DecodeProgram() { }
 
-    private static final String USAGE = "usage: decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--refine-fix] [--threads N]";
+    private static final String USAGE = "usage: decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [--threads N]";
 
     public static void main(String[] args) { System.exit(run(args, System.out, System.err)); }
 
@@ -40,11 +40,12 @@ final class DecodeProgram {
     private static void decode(String[] args, PrintStream out, PrintStream err) {
         long begin = System.nanoTime();
         String picture = null, threadsText = null;
-        boolean refineFix = false;
+        boolean extraDeep = false, refineFix = false;
         List<String> words = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
-            if (arg.equals(OPT_REFINE_FIX)) refineFix = true;
+            if (arg.equals(OPT_EXTRA_DEEP)) extraDeep = true;
+            else if (arg.equals(OPT_REFINE_FIX)) refineFix = true;
             else if (arg.equals(OPT_PNG)) picture = "";
             else if (arg.startsWith(OPT_PNG_FILE)) picture = arg.substring(OPT_PNG_FILE.length());
             else if (arg.equals(OPT_THREADS)) threadsText = ++i < args.length ? args[i] : "";
@@ -54,8 +55,9 @@ final class DecodeProgram {
         }
         if (System.getenv(ENV_SPECTROGRAM) != null) picture = System.getenv(ENV_SPECTROGRAM);
         if (words.isEmpty()) throw badUsage("");
-        String file = words.get(0), depth = words.size() > 1 ? words.get(1) : "" + DEPTH_FAST;
+        String file = words.get(0), depth = words.size() > 1 ? words.get(1) : "" + (extraDeep ? DEPTH_NORMAL : DEPTH_FAST);
         if (!depth.matches(DEPTH_FORM)) throw badUsage("depth must be 1, 2 or 3, not " + depth);
+        if (extraDeep && depth.equals("" + DEPTH_FAST)) throw badUsage(OPT_EXTRA_DEEP + " needs depth 2 or 3");
         if (threadsText != null && threads(threadsText) < 1) throw badUsage(OPT_THREADS + " needs a whole number from 1 on");
         int threads = threads(threadsText != null ? threadsText : System.getenv(ENV_THREADS));
 
@@ -69,7 +71,7 @@ final class DecodeProgram {
                 err.println("cannot read " + callFile);
             }
         }
-        DecodeOptions options = new DecodeOptions().depth(DecodeDepth.values()[Integer.parseInt(depth) - 1]).refineFix(refineFix);
+        DecodeOptions options = new DecodeOptions().depth(DecodeDepth.values()[Integer.parseInt(depth) - 1]).extraDeep(extraDeep).refineFix(refineFix);
         List<Ft8Message> messages = decoder.decode(samples, options);
         messages = messages.subList(0, Math.min(messages.size(), MAX_RESULTS));
 

@@ -17,15 +17,16 @@ final class LdpcDecoder {
     /** Returns whether a codeword was found.
      *
      * @param soft soft bits, positive for 1
-     * @param known 1 for each bit that is certain, else 0 */
-    boolean decode(float[] soft, byte[] known, int depth) {
-        int tries = depth == DEPTH_DEEP ? OSD_TRIES_DEEP : 0;
+     * @param known 1 for each bit that is certain, else 0
+     * @param tries what the ordered-statistics decoding tries: OSD_NONE, OSD_ON_BITS, or this many sums of belief propagation
+     * @param learnt gets the soft bits of round BP_LEARNT, or null */
+    boolean decode(float[] soft, byte[] known, int tries, float[] learnt) {
         errors = 0;
         distance = 0;
-        if (beliefPropagation(soft, known, tries)) {
+        if (beliefPropagation(soft, known, tries, learnt)) {
             for (int i = 0; i < LDPC_N; i++) if (word[i] != 0 ? soft[i] < 0 : soft[i] > 0) errors++;
         } else {
-            if (depth == DEPTH_NORMAL) errors = orderedStatistics(soft, known);
+            if (tries == OSD_ON_BITS) errors = orderedStatistics(soft, known);
             for (int t = 0; t < tries && errors <= 0; t++) errors = orderedStatistics(kept[t], known);
             if (errors <= 0) return false;
         }
@@ -44,7 +45,7 @@ final class LdpcDecoder {
     private final float[] z = new float[LDPC_N + 1], sum = new float[LDPC_N], toBit = new float[EDGES], toCheck = new float[EDGES];
     private final float[] right = new float[EDGES], left = new float[LDPC_M];
     /** The sums after the first rounds. */
-    private final float[][] kept = new float[OSD_TRIES_DEEP][LDPC_N];
+    private final float[][] kept = new float[OSD_MAX_TRIES][LDPC_N];
 
     /** v = tanh((from - v)/2), a rational fit with an error below 1e-6 */
     private static void tanh(float[] v, float[] from) {
@@ -76,7 +77,7 @@ final class LdpcDecoder {
     }
 
     /** Returns whether a valid codeword was found. Keeps the sums of the soft bits of the first rounds. */
-    private boolean beliefPropagation(float[] soft, byte[] known, int keep) {
+    private boolean beliefPropagation(float[] soft, byte[] known, int keep, float[] learnt) {
         final int[] checkBit = Tables.CHECK_BIT, edge = Tables.BIT_EDGE;
         boolean anyKnown = false;
         for (byte k : known) anyKnown |= k != 0;
@@ -88,6 +89,7 @@ final class LdpcDecoder {
             if (anyKnown) for (int i = 0; i < LDPC_N; i++) if (known[i] != 0) z[i] = soft[i];
             for (int i = 0; i < LDPC_N; i++) sum[i] += z[i];
             if (round > 0 && round <= keep) System.arraycopy(sum, 0, kept[round - 1], 0, LDPC_N);
+            if (learnt != null && round == BP_LEARNT) System.arraycopy(z, 0, learnt, 0, LDPC_N);
 
             for (int e = 0; e < EDGES; e++) toCheck[e] = z[checkBit[e]];
             int unsatisfied = 0;
@@ -254,7 +256,7 @@ final class LdpcDecoder {
             test[i] = parity(g1[free[i]], g2[free[i]]) & TEST;
             hash[i] = (int)test[i] & HASH;
         }
-        for (int i = count - 1; i >= 0; i--) least = tryPairs(i, e0, e1, e2, least);
+        for (int i = count - 1; i >= 0; i--) least = tryPairs(i, e0, e1, e2, least, regular);
 
         // Three flipped bits a > b > c. weight[t << 8 ...]: of any 8 parity bits, to reject a triple with 11 look-ups. The exact
         // sum is only formed for those that come within its rounding of the best.
@@ -287,12 +289,13 @@ final class LdpcDecoder {
         return LdpcCode.isValid(word) ? count1 : -count1;
     }
 
-    /** Tries to flip the free bit number i, alone and with each one before it. */
-    private float tryPairs(int i, long e0, long e1, long e2, float least) {
+    /** Tries to flip the free bit number i, alone and with each one before it. regular: the information bits differ in the
+     * flipped ones only, so their weight is known. */
+    private float tryPairs(int i, long e0, long e1, long e2, float least, boolean regular) {
         int a = free[i];
         long a0 = e0 ^ g0[a], a1 = e1 ^ g1[a], a2 = e2 ^ g2[a], pattern = parity(a1, a2) & TEST;
         if (Long.bitCount(pattern) + 1 <= OSD_MAX_ERRORS) {
-            float d = weightOf(0, a1 & PARITY_OF_1, a2, w[a], least);
+            float d = regular ? weightOf(0, a1 & PARITY_OF_1, a2, w[a], least) : weightOf(a0, a1, a2, 0, least);
             if (d < least) {
                 least = d;
                 keep(a0, a1, a2);
@@ -303,7 +306,7 @@ final class LdpcDecoder {
             int b = free[j];
             long b0 = a0 ^ g0[b], b1 = a1 ^ g1[b], b2 = a2 ^ g2[b];
             boolean isSet = ((b < Long.SIZE ? b0 : b1) >>> (b & CODE_WORD_MASK) & 1) != 0;
-            float d = weightOf(0, b1 & PARITY_OF_1, b2, w[a] + (isSet ? w[b] : 0), least);
+            float d = regular ? weightOf(0, b1 & PARITY_OF_1, b2, w[a] + (isSet ? w[b] : 0), least) : weightOf(b0, b1, b2, 0, least);
             if (d < least) {
                 least = d;
                 keep(b0, b1, b2);

@@ -3,12 +3,13 @@ package io.github.ulterior.express8java;
 
 import static io.github.ulterior.express8java.Constants.*;
 
-/** Settings of a decoding: {@code new DecodeOptions().depth(DecodeDepth.DEEP).refineFix(true)}. */
+/** Settings of a decoding: {@code new DecodeOptions().depth(DecodeDepth.DEEP).extraDeep(true)}. */
 public final class DecodeOptions {
     private DecodeDepth depth = DecodeDepth.NORMAL;
     private int lowFrequency = BAND_LOW;
     private int highFrequency = BAND_HIGH;
     private int qsoFrequency = QSO_FREQ;
+    private boolean extraDeep;
     private boolean refineFix;
     private boolean apriori;
     private String myCall = "";
@@ -70,11 +71,26 @@ public final class DecodeOptions {
         return this;
     }
 
-    /** Repeat the last stages with a corrected time refinement, which only adds messages. Not at depth FAST.
+    /** Decode weaker signals. This takes longer, and needs depth NORMAL or DEEP.
+     *
+     * @return the setting */
+    public boolean extraDeep() { return extraDeep; }
+    /** Decode weaker signals. This takes longer, and needs depth NORMAL or DEEP.
+     *
+     * @param value the setting
+     * @return this object */
+    public DecodeOptions extraDeep(boolean value) {
+        extraDeep = value;
+        return this;
+    }
+
+    /** Repeat the last stages with a corrected time refinement, which only adds messages. Not at depth FAST. Part of extraDeep
+     * at depth DEEP.
      *
      * @return the setting */
     public boolean refineFix() { return refineFix; }
-    /** Repeat the last stages with a corrected time refinement, which only adds messages. Not at depth FAST.
+    /** Repeat the last stages with a corrected time refinement, which only adds messages. Not at depth FAST. Part of extraDeep
+     * at depth DEEP.
      *
      * @param value the setting
      * @return this object */
