@@ -17,7 +17,7 @@ final class Band {
     /** Why a candidate gave no message. */
     enum Failure { SYNC, DECODE, TRY_AGAIN }
 
-    private record Attempt(float freq, float time, int pass, int next, Failure failure, int depth) { }
+    private record Attempt(float freq, float time, int pass, int next, Failure failure, int method) { }
 
     private final float[] z = new float[BAND_FFT];
     private final float[][] res = new float[2][BAND_MAX_BIN], ims = new float[2][BAND_MAX_BIN];
@@ -77,13 +77,13 @@ final class Band {
 
     /** Has the candidate failed before, and has its band not changed since? apriori: known bits will be tried, which may succeed
      * where nothing else did. */
-    boolean wouldFail(Candidate candidate, int depth, boolean apriori) {
+    boolean wouldFail(Candidate candidate, int method, boolean apriori) {
         // the demodulator reads 1.5 tones below to 8.5 above, after moving the frequency by up to 2.5 Hz
         int from = Math.max((int)(candidate.freq() - FREQ_SEARCH - BAND_BELOW*BAUD) - 1, 0);
         int to = Math.min((int)(candidate.freq() + FREQ_SEARCH + BAND_ABOVE*BAUD) + 2, BAND_BLOCKS);
         for (int i = last[binOf(candidate.freq())]; i >= 0; i = attempts.get(i).next) {
             Attempt a = attempts.get(i);
-            if (a.freq != candidate.freq() || a.time != candidate.time() || !(a.failure == Failure.SYNC || !apriori && a.depth == depth)) continue;
+            if (a.freq != candidate.freq() || a.time != candidate.time() || !(a.failure == Failure.SYNC || !apriori && a.method == method)) continue;
             double moved = 0;                                 // amplitudes add up at worst
             for (int p = a.pass + 1; p < passes; p++) moved += Math.sqrt(change[p][to] - change[p][from]);
             if (moved*moved <= REUSE_CHANGE*(energy[to] - energy[from])) return true;
@@ -91,9 +91,10 @@ final class Band {
         return false;
     }
 
-    void recordFailure(Candidate candidate, int depth, Failure failure) {
+    /** Remembers that a candidate failed in this pass. method: what it was tried with, any number */
+    void recordFailure(Candidate candidate, int method, Failure failure) {
         int bin = binOf(candidate.freq());
-        attempts.add(new Attempt(candidate.freq(), candidate.time(), passes - 1, last[bin], failure, depth));
+        attempts.add(new Attempt(candidate.freq(), candidate.time(), passes - 1, last[bin], failure, method));
         last[bin] = attempts.size() - 1;
     }
 }

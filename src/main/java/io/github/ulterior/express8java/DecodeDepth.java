@@ -9,7 +9,7 @@ public enum DecodeDepth {
     FAST(DEPTH_FAST),
     /** Three stages, stronger error correction. */
     NORMAL(DEPTH_NORMAL),
-    /** Also weaker candidates, and harder error correction. */
+    /** All of that, then weaker candidates and harder error correction on what is left. */
     DEEP(DEPTH_DEEP);
 
     final int level;

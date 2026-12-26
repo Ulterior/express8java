@@ -84,13 +84,11 @@ public final class DecodeOptions {
         return this;
     }
 
-    /** Repeat the last stages with a corrected time refinement, which only adds messages. Not at depth FAST. Part of extraDeep
-     * at depth DEEP.
+    /** At depth NORMAL, one more stage with a corrected time refinement, which only adds messages.
      *
      * @return the setting */
     public boolean refineFix() { return refineFix; }
-    /** Repeat the last stages with a corrected time refinement, which only adds messages. Not at depth FAST. Part of extraDeep
-     * at depth DEEP.
+    /** At depth NORMAL, one more stage with a corrected time refinement, which only adds messages.
      *
      * @param value the setting
      * @return this object */

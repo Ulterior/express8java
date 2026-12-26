@@ -30,9 +30,12 @@ final class CandidateDecoder {
     // The order of the sets of soft bits. Number 0 is from 1 symbol, which is enough for strong signals. After that of the channel
     // tracker the rest finds few more, so depth 2 leaves it out.
     private static final int[] SETS_NORMAL = {0, 1, 2, 3}, SETS_EXTRA = {0, TRACK_LLR}, SETS_EXTRA_DEEP = {0, TRACK_LLR, 1, 2, 3}, SETS_NONE = {};
+    private static final int[] SETS_SHIFTED = {1, 2}, SET_TRACKED = {TRACK_LLR};       // a small change of frequency only matters over 2 or 3 symbols
 
     private Tracker tracker;                                  // made when it is first needed
     private final float[] tracked = new float[LDPC_N], learnt = new float[LDPC_N], prior = new float[LDPC_N];
+
+    private boolean tooWeak;                                  // see accept
 
     /** Why the last candidate gave no message. */
     Band.Failure failure;
@@ -65,12 +68,12 @@ final class CandidateDecoder {
             float s = syncPower(i, middle);
             if (s > most) { most = s; start = i; }
         }
-        float time = (start - 1)*(1f/DOWN_RATE);
 
         int good = syncSymbols(start);
         failure = Band.Failure.SYNC;
         if (good <= SYNC_REJECT) return null;
-        softBits(start);
+        dataSymbols(start);
+        softBits();
         boolean extraDeep = context.extraDeep, deep = context.depth == DEPTH_DEEP;
         int[] order = SETS_NORMAL;
         int tries = context.depth == DEPTH_FAST ? OSD_NONE : deep ? OSD_TRIES_DEEP : OSD_ON_BITS;
@@ -92,15 +95,60 @@ final class CandidateDecoder {
                 found = ldpc.decode(certain, extra.known, tries, null);
             } else found = order[pass] == TRACK_LLR ? decodeTracked(tries) : ldpc.decode(sets[order[pass]], NONE, tries, null);
             if (!found) continue;
-            byte[] bits = Arrays.copyOf(ldpc.word, MSG_BITS);
-            if (MessageText.unpack(bits, context.calls, false, "", "") == null) continue;
-            byte[] tones = LdpcCode.tones(bits);
-            if (extraDeep && ldpc.errors > TRACK_CHECK_ERRORS && !isBelievable(tones, extra == null ? NONE : extra.known)) continue;
-            float snr = snrOf(tones, noise);
-            failure = Band.Failure.TRY_AGAIN;
-            if (good <= SYNC_WEAK && snr < SNR_MIN) return null;              // too weak to be believed
-            return new Signal(bits, tones, freq, time, Math.max(snr, SNR_MIN), candidate.sync(), ldpc.errors, ldpc.distance,
-                extra == null ? 0 : extra.type);
+            Signal signal = accept(candidate, freq, start, good, extra, false, noise, context);
+            if (tooWeak) failure = Band.Failure.TRY_AGAIN;
+            if (tooWeak || signal != null) return signal;
+        }
+        // the tracker has told that there is a signal; without it, enough sync symbols have to be right
+        if (context.depth == DEPTH_FAST || (extraDeep ? order == SETS_NONE : good < SYNC_SECOND_TRY)) return null;
+        return secondTry(candidate, freq, start, noise, tries, context);
+    }
+
+    /** The error correction has found a codeword: is it a message? Returns the signal, or null; then tooWeak tells if it cannot be
+     * believed, and other soft bits will not help. What only depth 3 or a second try finds is checked more strictly.
+     *
+     * @param freq frequency at which it was found
+     * @param start its first sample there
+     * @param good number of good sync symbols there
+     * @param apriori what was known, or null
+     * @param second is this a second try? */
+    private Signal accept(Candidate candidate, float freq, int start, int good, Apriori apriori, boolean second, float noise, Context context) {
+        tooWeak = false;
+        byte[] bits = Arrays.copyOf(ldpc.word, MSG_BITS);
+        if (MessageText.unpack(bits, context.calls, false, "", "") == null) return null;
+        byte[] tones = LdpcCode.tones(bits);
+        boolean strict = context.extraDeep || second || context.depth == DEPTH_DEEP;
+        if (strict && ldpc.errors > TRACK_CHECK_ERRORS && !isBelievable(tones, apriori == null ? NONE : apriori.known)) return null;
+        float snr = snrOf(tones, noise);
+        tooWeak = good <= SYNC_WEAK && snr < SNR_MIN;
+        return tooWeak ? null : new Signal(bits, tones, freq, (start - 1)*(1f/DOWN_RATE), Math.max(snr, SNR_MIN), candidate.sync(), ldpc.errors,
+            ldpc.distance, apriori == null ? 0 : apriori.type);
+    }
+
+    /** A signal is there, but it did not decode. The best time and frequency for the sync symbols is not always the best for the
+     * others: another signal, noise or fading may have moved it. So try again a little beside it. re and im hold its band.
+     * Returns the signal, or null. */
+    private Signal secondTry(Candidate candidate, float freq, int start, float noise, int tries, Context context) {
+        boolean extraDeep = context.extraDeep;
+        int[][] steps = extraDeep ? TRACK_TRY_STEPS : SECOND_TRY_STEPS;
+        int count = context.depth == DEPTH_DEEP ? steps.length : extraDeep ? TRACK_TRIES : SECOND_TRIES, shift = 0;       // shift: of the band in re and im
+        for (int i = 0; i < count; i++) {
+            int at = start + steps[i][0];
+            float near = freq + steps[i][1]*SECOND_TRY_HZ;
+            if (steps[i][1] != shift) downsample(context.band, near);
+            shift = steps[i][1];
+            int good = syncSymbols(at);
+            if (good <= SYNC_REJECT) continue;
+            dataSymbols(at);
+            if (extraDeep) {
+                tracker.prepare(power, ampR, ampI, null);
+                if (tracker.track(null, null, tracked) < TRACK_ALL) continue;
+            } else softBits();
+            for (int set : extraDeep ? SET_TRACKED : shift == 0 ? SETS_NORMAL : SETS_SHIFTED) {
+                if (extraDeep ? !decodeTracked(tries) : !ldpc.decode(sets[set], NONE, OSD_ON_BITS, null)) continue;
+                Signal signal = accept(candidate, near, at, good, null, true, noise, context);
+                if (signal != null) return signal;
+            }
         }
         return null;
     }
@@ -272,15 +320,21 @@ final class CandidateDecoder {
         return largest;
     }
 
+    private void dataSymbols(int start) {
+        for (int k = 0; k < DATA_SYMBOLS/2; k++) {
+            demodulate(start, COSTAS_LEN + k);
+            demodulate(start, COSTAS_LEN + COSTAS_STEP + k);
+        }
+    }
+
     /** Soft bits from the data symbols: for groups of 1, 2 and 3 symbols, the largest power of the sum of tone amplitudes over
      * all tone patterns with a bit set, compared with the same for the bit clear. The largest powers are kept per tone of each
      * symbol, which serves all its bits. A group that runs past the data borrows the next (sync) symbol, as in WSJT-X. */
-    private void softBits(int start) {
+    private void softBits() {
         final int half = DATA_SYMBOLS/2;
         final float[] m = metrics;
         for (int h = 0; h < 2; h++) {
             int first = COSTAS_LEN + h*COSTAS_STEP, bit = h*half*SYMBOL_BITS;
-            for (int k = 0; k < half; k++) demodulate(start, first + k);
             for (int k = 0; k < half; k++) {
                 int a = (first + k)*TONES;
                 for (int t = 0; t < TONES; t++) m[t] = ampR[a + t]*ampR[a + t] + ampI[a + t]*ampI[a + t];
@@ -358,6 +412,7 @@ final class CandidateDecoder {
     private boolean isBelievable(byte[] tones, byte[] known) {
         int unknown = 0;
         for (int i = 0; i < MSG_BITS; i++) unknown += 1 - known[i];
+        if (tracker == null) tracker = new Tracker();
         tracker.prepare(power, ampR, ampI, tones);
         float message = tracker.track(tones, null, null), any = tracker.track(null, null, null);
         tracker.prepare(power, ampR, ampI, null);             // as it was

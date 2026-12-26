@@ -97,6 +97,7 @@ final class Constants {
     static final float EARLY_MAX_DT = 0.396f;               // s: later signals are not complete at the middle stage
     static final int PASSES_FAST = 2;                       // passes per stage at depth 1 ...
     static final int PASSES_FULL = 3;                       //   ... and at depths 2 and 3
+    static final int TRIED_TRACKER = 8;                     // added to the depth for failed candidates that were tried with the tracker
     static final int MAX_PASSES = 10;                       // searches per recording
 
     // band searched, Hz
@@ -134,6 +135,12 @@ final class Constants {
     static final int SYNC_WEAK = 10;                        // with at most this many it needs SNR_MIN
     static final int LLR_SETS = 4;                          // sets of soft bits: 1, 2, 3 symbols, ratios
     static final float LLR_SCALE = 2.83f;
+    // Second try of a signal that did not decode, a little beside the best time and frequency of its sync symbols: steps {time,
+    // frequency} of 5 ms and of SECOND_TRY_HZ. The first SECOND_TRIES at depth 2, all at depth 3.
+    static final int SYNC_SECOND_TRY = 10;                  // least number of good sync symbols
+    static final int SECOND_TRIES = 4;
+    static final float SECOND_TRY_HZ = 0.25f;
+    static final int[][] SECOND_TRY_STEPS = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-2, 0}, {2, 0}, {0, -2}, {0, 2}};
     static final float LLR_LIMIT = 3.0e38f;                 // anything larger is no number
     static final int MAX_HARD_ERRORS = 36;
     static final float SNR_MIN = -24f;                      // dB
@@ -196,6 +203,8 @@ final class Constants {
     static final float TRACK_FEEDBACK_MAX = 8f;
     static final float TRACK_KNOWN = 20f;                   // log-likelihood ratio of a bit that is known a priori
     static final int TRACK_OSD_TRIES = 2;
+    static final int TRACK_TRIES = 3;                       // second tries, as above: at depth 2; all of these at depth 3
+    static final int[][] TRACK_TRY_STEPS = {{-1, 0}, {1, 0}, {-2, 0}, {2, 0}, {-3, 0}, {3, 0}, {0, -1}, {0, 1}, {0, -2}, {0, 2}};
     static final float TRACK_UNLIKELY = 5f;                 // models this much (e^5) less likely than the best are left out
     static final float TRACK_SNR_MIN = 0.5f;                // signal to noise in a tone is taken as at least this ...
     static final float TRACK_SNR_MAX = 40f;                 //   ... and at most this
