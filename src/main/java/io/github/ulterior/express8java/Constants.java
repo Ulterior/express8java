@@ -119,8 +119,7 @@ final class Constants {
     static final int SYNC_LAG_NEAR = 10;
     static final int SYNC_LAG_START = 12;                   // lag 0 is a start 0.5 s into the slot
     static final float SYNC_PERCENTILE = 0.40f;             // the bin that stands for no signal
-    static final int MAX_PRE_CANDIDATES = 1000;             // candidates before duplicates are removed
-    static final int MAX_CANDIDATES = 600;                  //   ... and after
+    static final int MAX_CANDIDATES = 600;                  // candidates of a pass, without duplicates
     static final float DUP_FREQ = 4.0f;                     // two candidates nearer than this in Hz ...
     static final float DUP_TIME = 0.04f;                    //   ... and s are one
 

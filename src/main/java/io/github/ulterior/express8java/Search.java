@@ -159,9 +159,10 @@ final class Search {
             far[i] /= farNoise;
         }
 
-        // strongest bins first: the best lag near the nominal time, and the best anywhere if that is another one
+        // strongest bins first: the best lag near the nominal time, and the best anywhere if that is another one. All bins
+        // count: a strong signal that starts at another time can have one of the lowest values near the nominal one.
         List<Candidate> found = new ArrayList<>();
-        for (int i = count - 1; i >= Math.max(count - MAX_PRE_CANDIDATES, 0); i--) {
+        for (int i = count - 1; i >= 0; i--) {
             int bin = low + order[i];
             add(found, bin, nearLag[bin], near[bin], threshold);
             if (farLag[bin] != nearLag[bin]) add(found, bin, farLag[bin], far[bin], threshold);
@@ -193,7 +194,6 @@ final class Search {
     }
 
     private static void add(List<Candidate> list, int bin, int lag, float sync, float threshold) {
-        if (!(sync >= threshold) || list.size() >= MAX_PRE_CANDIDATES) return;
-        list.add(new Candidate(bin*SPEC_DF, (lag - 0.5f)*(SPEC_STEP/(float)SAMPLE_RATE), sync));
+        if (sync >= threshold) list.add(new Candidate(bin*SPEC_DF, (lag - 0.5f)*(SPEC_STEP/(float)SAMPLE_RATE), sync));
     }
 }

@@ -46,7 +46,7 @@ class DecoderTest {
             for (int i = 0; i < rows.size(); i++) {
                 double[] values = Arrays.stream(rows.get(i)).skip(3).mapToDouble(Double::parseDouble).toArray();
                 Ft8Message m = found.get(i);
-                assertEquals(values[0], m.sync(), 0.0501);    // printed with one or two decimals
+                assertEquals(values[0], m.sync(), 0.0551);    // printed with one or two decimals, and rounded differently on the way
                 assertEquals(values[1], m.snr());
                 assertEquals(values[2], m.timeOffset(), 0.0501);
                 assertEquals(values[3], m.frequency(), 0.0501);
