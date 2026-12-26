@@ -91,7 +91,7 @@ repositories {
     mavenCentral()
 }
 dependencies {
-    implementation 'io.github.ulterior:express8java:1.1.0'
+    implementation 'io.github.ulterior:express8java:1.1.1'
 }
 ```
 
@@ -328,9 +328,9 @@ express8java-encode multift8 [options] <out.wav> <messages.txt>
 
 | File | What it is |
 |---|---|
-| `build/libs/express8java-1.1.0-all.jar` | Both programs and all they need in one file: `java -jar express8java-1.1.0-all.jar decode slot.wav 2`, and `encode ...` |
-| `build/distributions/express8java-1.1.0.zip`, `.tar` | Both programs with start scripts for Windows, Linux and macOS |
-| `build/libs/express8java-1.1.0.jar`, `-sources.jar`, `-javadoc.jar` | The library, which needs [JTransforms](https://github.com/wendykierp/JTransforms) 3.2 |
+| `build/libs/express8java-1.1.1-all.jar` | Both programs and all they need in one file: `java -jar express8java-1.1.1-all.jar decode slot.wav 2`, and `encode ...` |
+| `build/distributions/express8java-1.1.1.zip`, `.tar` | Both programs with start scripts for Windows, Linux and macOS |
+| `build/libs/express8java-1.1.1.jar`, `-sources.jar`, `-javadoc.jar` | The library, which needs [JTransforms](https://github.com/wendykierp/JTransforms) 3.2 |
 
 ## Speed
 
