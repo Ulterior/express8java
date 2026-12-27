@@ -270,7 +270,14 @@ final class Tracker {
      * @param ampI imaginary part
      * @param tones those of the message, if one is known, or null; the noise is then measured on all the others, for each tone
      *     by itself */
-    void prepare(float[] power, float[] ampR, float[] ampI, byte[] tones) {
+    void prepare(float[] power, float[] ampR, float[] ampI, byte[] tones) { prepare(power, ampR, ampI, tones, null, false); }
+
+    /** The same if there may be other stations in the way.
+     *
+     * @param uneven the noise of each tone relative to the mean, or null
+     * @param hit a small share of the tones may have far more noise than usual. A tone much stronger than the signal can be then
+     *     says little, instead of being strong evidence. */
+    void prepare(float[] power, float[] ampR, float[] ampI, byte[] tones, float[] uneven, boolean hit) {
         measure(power);
         float[] noises = new float[TONES];
         Arrays.fill(noises, noise);
@@ -279,6 +286,9 @@ final class Tracker {
             run.ready = false;
         }
         if (tones != null) measureAround(power, tones, noises);
+        if (uneven != null) for (int t = 0; t < TONES; t++) noises[t] *= uneven[t];
+        float[] less = new float[TONES];                      // log of the likelihood of noise alone, against the usual noise
+        boolean same = tones == null && uneven == null && !hit;               // all tones have the same noise
         float root = (float)Math.sqrt(signal);
         for (int k = 0; k < SYMBOLS; k++) {
             int o = k*TONES, at = k*SYMBOL_ROW;
@@ -295,22 +305,33 @@ final class Tracker {
                 sum /= TONES - 1;
                 if (sum >= TRACK_PULSE) more = sum;
             }
+            if (hit) lessLikely(power, o, noises, more, less);
             float most = Float.NEGATIVE_INFINITY, mostSteady = most;
             for (int l = 0; l < SETS; l++) {
                 float a = root*AMPLITUDES[l];
                 for (int t = 0; t < TONES; t++) {
-                    float e = (2*a*(float)Math.sqrt(power[o + t]) - a*a)/(noises[t]*more);
+                    float e = (2*a*(float)Math.sqrt(power[o + t]) - a*a)/(noises[t]*more) + less[t];
                     if (l == 0) mostSteady = Math.max(mostSteady, e); else most = Math.max(most, e);
                 }
             }
             topSteady[k] = mostSteady;
             topFading[k] = most;
             for (int b = 0; b < TONES; b++) {
-                if (b == 0 || tones != null) setSlopes(root, noises[GRAY_MAP[b]]*more, mostSteady, most);
+                int t = GRAY_MAP[b];
+                if (b == 0 || !same) setSlopes(root, noises[t]*more, mostSteady - less[t], most - less[t]);
                 exponents(ampR[o + b], ampI[o + b], slope, base, like, at + b*TONE_ROW);
             }
             exp(like, at, SYMBOL_ROW);
         }
+    }
+
+    /** The log of the likelihood of each power of a symbol if there is only noise and a few tones are hit, against the usual noise. */
+    private static void lessLikely(float[] power, int o, float[] noises, float more, float[] less) {
+        float[] alone = new float[TONES];
+        for (int t = 0; t < TONES; t++) alone[t] = -power[o + t]/(noises[t]*more)*(1 - 1/TRACK_HIT_NOISE);
+        System.arraycopy(alone, 0, less, 0, TONES);
+        exp(alone, 0, TONES);
+        for (int t = 0; t < TONES; t++) less[t] -= (float)ln((1 - TRACK_HIT)*alone[t] + TRACK_HIT/TRACK_HIT_NOISE);
     }
 
     /** The noise next to a known message, for each tone, and the power of its signal. */

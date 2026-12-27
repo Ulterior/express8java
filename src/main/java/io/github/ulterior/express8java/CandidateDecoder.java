@@ -101,11 +101,13 @@ final class CandidateDecoder {
         }
         // the tracker has told that there is a signal; without it, enough sync symbols have to be right
         if (context.depth == DEPTH_FAST || (extraDeep ? order == SETS_NONE : good < SYNC_SECOND_TRY)) return null;
-        return secondTry(candidate, freq, start, noise, tries, context);
+        Signal found = extraDeep ? tryWithInterference(candidate, freq, start, good, noise, tries, context) : null;
+        return found != null ? found : secondTry(candidate, freq, start, noise, tries, context);
     }
 
     /** The error correction has found a codeword: is it a message? Returns the signal, or null; then tooWeak tells if it cannot be
-     * believed, and other soft bits will not help. What only depth 3 or a second try finds is checked more strictly.
+     * believed, and other soft bits will not help. What only depth 3 or a second try finds is checked more strictly. So is a
+     * free text, because any random bits are one.
      *
      * @param freq frequency at which it was found
      * @param start its first sample there
@@ -117,12 +119,49 @@ final class CandidateDecoder {
         byte[] bits = Arrays.copyOf(ldpc.word, MSG_BITS);
         if (MessageText.unpack(bits, context.calls, false, "", "") == null) return null;
         byte[] tones = LdpcCode.tones(bits);
-        boolean strict = context.extraDeep || second || context.depth == DEPTH_DEEP;
-        if (strict && ldpc.errors > TRACK_CHECK_ERRORS && !isBelievable(tones, apriori == null ? NONE : apriori.known)) return null;
+        if (ldpc.errors > TRACK_CHECK_ERRORS) {
+            boolean freeText = MessageText.isFreeText(bits), strict = freeText || context.extraDeep || second || context.depth == DEPTH_DEEP;
+            float slack = freeText && !context.extraDeep ? TRACK_CHECK_SLACK_TEXT : TRACK_CHECK_SLACK;
+            if (strict && !isBelievable(tones, apriori == null ? NONE : apriori.known, slack)) return null;
+        }
         float snr = snrOf(tones, noise);
         tooWeak = good <= SYNC_WEAK && snr < SNR_MIN;
         return tooWeak ? null : new Signal(bits, tones, freq, (start - 1)*(1f/DOWN_RATE), Math.max(snr, SNR_MIN), candidate.sync(), ldpc.errors,
             ldpc.distance, apriori == null ? 0 : apriori.type);
+    }
+
+    /** Noise of each tone relative to the mean, from the weakest of its powers: the signal is in it only now and then. */
+    private float[] unevenNoise() {
+        float[] uneven = new float[TONES], powers = new float[SYMBOLS];
+        double[] calm = new double[TONES];
+        double mean = 0;
+        for (int t = 0; t < TONES; t++) {
+            int n = 0;
+            for (int k = 0; k < SYMBOLS; k++) {
+                int o = k*TONES, c = k%COSTAS_STEP;
+                boolean inside = power[o] + power[o + 1] != 0; // of the recording
+                if (inside && !(c < COSTAS_LEN && COSTAS[c] == t)) powers[n++] = power[o + t];
+            }
+            Arrays.sort(powers, 0, n);
+            int few = (int)(TRACK_CALM*n);
+            for (int i = 0; i < few; i++) calm[t] += powers[i];
+            if (few > 0) calm[t] /= few;
+            mean += calm[t]/TONES;
+        }
+        for (int t = 0; t < TONES; t++) uneven[t] = mean > 0 ? Math.max((float)(calm[t]/mean), TRACK_UNEVEN_MIN) : 1;
+        return uneven;
+    }
+
+    /** A signal is there, but it did not decode. Try again as if other stations were in the way: first with single tones that are
+     * hit by them, then with different noise in each tone. Returns the signal, or null. */
+    private Signal tryWithInterference(Candidate candidate, float freq, int start, int good, float noise, int tries, Context context) {
+        for (float[] uneven : new float[][] {null, unevenNoise()}) {
+            tracker.prepare(power, ampR, ampI, null, uneven, uneven == null);
+            if (tracker.track(null, null, tracked) < TRACK_ALL || !decodeTracked(tries)) continue;
+            Signal signal = accept(candidate, freq, start, good, null, true, noise, context);
+            if (signal != null) return signal;
+        }
+        return null;
     }
 
     /** A signal is there, but it did not decode. The best time and frequency for the sync symbols is not always the best for the
@@ -408,15 +447,16 @@ final class CandidateDecoder {
 
     /** Is this message a much better explanation of the recording than a random one? The error correction finds some codeword
      * near any soft bits if it searches long enough. Among 2^77 messages one is by chance better than the average by a factor
-     * of 2^77, so a real one has to be better than that; by less if some bits were known. */
-    private boolean isBelievable(byte[] tones, byte[] known) {
+     * of 2^77, so a real one has to be better than that; by less if some bits were known. slack: a real one between
+     * strong neighbours can miss that by a little. */
+    private boolean isBelievable(byte[] tones, byte[] known, float slack) {
         int unknown = 0;
         for (int i = 0; i < MSG_BITS; i++) unknown += 1 - known[i];
         if (tracker == null) tracker = new Tracker();
         tracker.prepare(power, ampR, ampI, tones);
         float message = tracker.track(tones, null, null), any = tracker.track(null, null, null);
         tracker.prepare(power, ampR, ampI, null);             // as it was
-        return message - any - (float)LN2*unknown >= -TRACK_CHECK_SLACK - TRACK_CHECK_SHARE*any;
+        return message - any - (float)LN2*unknown >= -slack - TRACK_CHECK_SHARE*any;
     }
 
     /** The soft bits with the known ones made certain. */

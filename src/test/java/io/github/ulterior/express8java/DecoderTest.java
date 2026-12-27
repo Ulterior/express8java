@@ -44,10 +44,11 @@ class DecoderTest {
             List<String[]> rows = expected.stream().filter(row -> row[0].equals(name)).toList();
             assertEquals(rows.stream().map(row -> row[2]).toList(), found.stream().map(Ft8Message::text).toList(), name);
             for (int i = 0; i < rows.size(); i++) {
-                double[] values = Arrays.stream(rows.get(i)).skip(3).mapToDouble(Double::parseDouble).toArray();
+                String[] row = rows.get(i);
                 Ft8Message m = found.get(i);
+                assertEquals(row[4], m.snr() + (m.extraDeep() ? "*" : ""));
+                double[] values = Arrays.stream(row).skip(3).mapToDouble(value -> Double.parseDouble(value.replace("*", ""))).toArray();
                 assertEquals(values[0], m.sync(), 0.0551);    // printed with one or two decimals, and rounded differently on the way
-                assertEquals(values[1], m.snr());
                 assertEquals(values[2], m.timeOffset(), 0.0501);
                 assertEquals(values[3], m.frequency(), 0.0501);
                 assertEquals(values[4], m.aprioriType());

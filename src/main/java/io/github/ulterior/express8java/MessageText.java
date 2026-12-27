@@ -89,6 +89,11 @@ final class MessageText {
         boolean getFlag() { return get(1) != 0; }
     }
 
+    /** Is it a free text or telemetry? Any random bits are one. */
+    static boolean isFreeText(byte[] bits) {
+        int n3 = new BitReader(bits, N3_BIT).get(TYPE_BITS);
+        return i3(bits) == I3_N3 && (n3 == N3_FREE_TEXT || n3 == N3_TELEMETRY);
+    }
     private static int i3(byte[] bits) { return new BitReader(bits, I3_BIT).get(TYPE_BITS); }
     private static int n3(byte[] bits) { return new BitReader(bits, N3_BIT).get(TYPE_BITS); }
 

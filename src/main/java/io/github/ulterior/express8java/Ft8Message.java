@@ -9,5 +9,7 @@ package io.github.ulterior.express8java;
  * @param frequency frequency of the lowest tone in Hz
  * @param sync strength of the synchronisation tones relative to the noise
  * @param quality near 1 is a clean decode, near 0 or negative is marginal and more likely false
- * @param aprioriType type of a-priori information used, 0 if none */
-public record Ft8Message(String text, int snr, float timeOffset, float frequency, float sync, float quality, int aprioriType) { }
+ * @param aprioriType type of a-priori information used, 0 if none
+ * @param extraDeep only the extra deep steps found it */
+public record Ft8Message(String text, int snr, float timeOffset, float frequency, float sync, float quality, int aprioriType,
+    boolean extraDeep) { }

@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.stream.Stream;
 import java.util.zip.InflaterInputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -47,6 +48,7 @@ class ProgramTest {
         byte[] file = WavFile.create(12000, new float[] {0, 0.5f, -0.5f, 1, -1, 3, -3});
         WavFile wav = WavFile.parse(file);
         assertEquals(12000, wav.sampleRate());
+        assertArrayEquals(file, wav.toBytes());
         assertArrayEquals(new short[] {0, 16383, -16383, 32767, -32767, 32767, -32767}, wav.samples());
         assertThrows(WavFile.FormatException.class, () -> WavFile.parse(WavFile.create(12000, new float[] {1}, new float[] {1})));
         assertThrows(WavFile.FormatException.class, () -> WavFile.parse(new byte[50]));
@@ -87,6 +89,33 @@ class ProgramTest {
         int width = fields.getInt(16), height = fields.getInt(20), data = new String(png, StandardCharsets.ISO_8859_1).indexOf("IDAT");
         byte[] pixels = new InflaterInputStream(new ByteArrayInputStream(png, data + 4, fields.getInt(data - 4))).readAllBytes();
         assertEquals((width + 1)*height, pixels.length);
+    }
+
+    @Test
+    void jsonAndCountries() throws IOException {
+        String recording = "src/test/resources/recordings/240822_182015.wav";
+        List<List<String>> all = Stream.of("--threads=2", "--cty.dat", "--json", "--json --cty.dat")
+            .map(options -> (recording + " 2 --extra-deep " + options).split(" ")).map(args -> decode(args).text().lines().toList()).toList();
+        List<String> plain = all.get(0), countries = all.get(1), json = all.get(2), full = all.get(3);
+        assertTrue(plain.get(plain.size() - 1).matches(".*, 8, <\\.\\.\\.> OM8GT KN08, [\\d.]+, -8\\*, 1\\.0, 481\\.2, 0, [\\d.]+"));
+        assertEquals(List.of("country", "European Russia", "England", "European Russia", "Denmark", "European Russia", "European Russia", "Austria",
+            "European Russia", "Slovak Republic"), countries.stream().map(line -> line.substring(line.lastIndexOf(", ") + 2)).toList());
+        assertEquals(plain, countries.stream().map(line -> line.substring(0, line.lastIndexOf(", "))).toList());
+        assertEquals(9, json.size());
+        assertEquals(9, full.size());
+        for (int i = 0; i < json.size(); i++) {
+            String[] row = plain.get(i + 1).split(", ");
+            String start = "{\"file\": \"%s\", \"index\": %s, \"message\": \"%s\", \"snr\": %s, \"dt\": %s, \"freq\": %s, \"sync\": %s, \"quality\": %s, "
+                .formatted(row[0], row[1], row[2], row[4].replace("*", ""), row[5], row[6], row[3], row[8]);
+            assertEquals(start + "\"extra_deep\": " + row[4].endsWith("*") + "}", json.get(i));
+        }
+        assertTrue(full.get(1).endsWith("\"extra_deep\": false, \"caller\": {\"callsign\": \"G0FHM\", \"country\": \"England\", \"prefix\": \"G\", "
+            + "\"continent\": \"EU\", \"cq_zone\": 14, \"itu_zone\": 27, \"latitude\": 52.77, \"longitude\": -1.47, \"utc_offset\": 0, \"wae_only\": false}}"));
+        assertEquals(1, decode(recording, "--cty.dat=" + at("missing.dat")).code);
+        Files.write(folder.resolve("silent.wav"), new WavFile(12000, new short[180000]).toBytes());
+        assertEquals("", decode(at("silent.wav"), "2", "--json").text());
+        assertEquals("{\"message\": \"a\\\"b\\\\c\\u0001\", \"snr\": -3, \"dt\": -0.0, \"freq\": 0.5, \"sync\": 0.0, \"quality\": 0.12, \"extra_deep\": true}",
+            MessageJson.create(new Ft8Message("a\"b\\c\1", -3, -0.01f, 0.5f, 0, 0.125f, 0, true)));
     }
 
     @Test

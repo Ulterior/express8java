@@ -13,9 +13,12 @@ import java.util.Arrays;
  *
  * <p>The filter passes a few Hz, so its output is computed at every 16th sample, with straight lines between. With
  * cos^2(pi j/N) = 1/2 + 1/2 cos(2 pi j/N) it is a combination of three window sums (of y, y cos and y sin, y = x c*), and each
- * comes from sums over blocks of 16 samples as the difference of two running totals. */
+ * comes from sums over blocks of 16 samples as the difference of two running totals.
+ *
+ * <p>The last stage of extraDeep uses a longer window. It follows a changing amplitude less well, but leaves alone what a second
+ * station only a few Hz away adds to it. */
 final class Subtractor {
-    private static final int SUMS = 6, SYMBOL_BLOCKS = SYMBOL_SAMPLES/SUB_BLOCK, HALF = FILTER_BLOCKS/2, RING = FILTER_BLOCKS + 1;
+    private static final int SUMS = 6, SYMBOL_BLOCKS = SYMBOL_SAMPLES/SUB_BLOCK;
     private static final int TASKS = (SYMBOLS + SYMBOL_TASK - 1)/SYMBOL_TASK, PHASE_BLOCKS = SYMBOL_SAMPLES/PHASE_BLOCK;
 
     // ---- tables ----------------------------------------------------------------------------
@@ -25,11 +28,45 @@ final class Subtractor {
     private static final double[][] PHASE_AT = new double[PULSE_SYMBOLS][PHASE_BLOCKS + 1];
     private static final float[][] PHASE_IN = new float[PULSE_SYMBOLS][SYMBOL_SAMPLES];
     private static final float[] RAMP = new float[SYMBOL_SAMPLES/RAMP_FRACTION];
-    // for each sample of a symbol: the turn since the start of its block, and how far it is between the edges of the block
-    private static final float[] BLOCK_COS = new float[SYMBOL_SAMPLES], BLOCK_SIN = new float[SYMBOL_SAMPLES], LINE = new float[SYMBOL_SAMPLES];
-    private static final double[] TURN_COS = new double[FILTER_BLOCKS], TURN_SIN = new double[FILTER_BLOCKS];
-    // gain at the q-th block edge from the start and from the end, where part of the window hangs over it
-    private static final double[] START_GAIN = new double[HALF + 1], STOP_GAIN = new double[HALF + 1];
+    private static final float[] LINE = new float[SYMBOL_SAMPLES];            // how far a sample is between the edges of its block
+
+    /** A low-pass filter. */
+    private static final class Filter {
+        final int length, blocks;
+        /** For each sample of a symbol, the turn over the window since the start of its block; and the turn at each block. */
+        final float[] blockCos = new float[SYMBOL_SAMPLES], blockSin = new float[SYMBOL_SAMPLES];
+        final double[] turnCos, turnSin;
+        /** Gain at the q-th block edge from the start and from the end, where part of the window hangs over it. */
+        final double[] startGain, stopGain;
+
+        Filter(int length) {
+            this.length = length;
+            blocks = length/SUB_BLOCK;
+            for (int i = 0; i < SYMBOL_SAMPLES; i++) {
+                blockCos[i] = (float)Math.cos(TWO_PI*(i%SUB_BLOCK)/length);
+                blockSin[i] = (float)Math.sin(TWO_PI*(i%SUB_BLOCK)/length);
+            }
+            turnCos = new double[blocks];
+            turnSin = new double[blocks];
+            for (int i = 0; i < blocks; i++) {
+                turnCos[i] = Math.cos(TWO_PI*i/blocks);
+                turnSin[i] = Math.sin(TWO_PI*i/blocks);
+            }
+            startGain = gains(0);
+            stopGain = gains(1);
+        }
+
+        private double[] gains(int last) {
+            double[] gains = new double[blocks/2 + 1];
+            double over = 0;
+            for (int q = blocks/2, j = length/2; q >= 0; q--) {
+                for (; j >= q*SUB_BLOCK - last; j--) over += Math.pow(Math.cos(Math.PI*j/length), 2);
+                gains[q] = 1/(1 - over/(length/2));
+            }
+            return gains;
+        }
+    }
+    private static final Filter NORMAL = new Filter(FILTER_LEN), LONG = new Filter(FILTER_LEN_LONG);
 
     static {
         for (int part = 0; part < PULSE_SYMBOLS; part++) {
@@ -42,26 +79,7 @@ final class Subtractor {
             PHASE_AT[part][PHASE_BLOCKS] = sum;
         }
         for (int i = 0; i < RAMP.length; i++) RAMP[i] = (float)((1 - Math.cos(TWO_PI*i/(2*RAMP.length)))/2);
-        for (int i = 0; i < SYMBOL_SAMPLES; i++) {
-            int t = i%SUB_BLOCK;
-            BLOCK_COS[i] = (float)Math.cos(TWO_PI*t/FILTER_LEN);
-            BLOCK_SIN[i] = (float)Math.sin(TWO_PI*t/FILTER_LEN);
-            LINE[i] = t/(float)SUB_BLOCK;
-        }
-        for (int i = 0; i < FILTER_BLOCKS; i++) {
-            TURN_COS[i] = Math.cos(TWO_PI*i/FILTER_BLOCKS);
-            TURN_SIN[i] = Math.sin(TWO_PI*i/FILTER_BLOCKS);
-        }
-        for (int q = 0; q <= HALF; q++) {
-            START_GAIN[q] = gain(q*SUB_BLOCK);
-            STOP_GAIN[q] = gain(q*SUB_BLOCK - 1);
-        }
-    }
-
-    private static double gain(int from) {
-        double over = 0;
-        for (int j = from; j <= FILTER_LEN/2; j++) over += Math.pow(Math.cos(Math.PI*j/FILTER_LEN), 2);
-        return 1/(1 - over/(FILTER_LEN/2));
+        for (int i = 0; i < SYMBOL_SAMPLES; i++) LINE[i] = i%SUB_BLOCK/(float)SUB_BLOCK;
     }
 
     // ---- working memory --------------------------------------------------------------------
@@ -69,7 +87,7 @@ final class Subtractor {
     /** For one start time of the signal: sums over the blocks, and the amplitude at their edges. */
     private static final class Estimate {
         final float[] sums = new float[SUB_BLOCKS*SUMS], re = new float[SUB_BLOCKS + 1], im = new float[SUB_BLOCKS + 1];
-        final double[][] ring = new double[RING][SUMS];
+        final double[][] ring = new double[FILTER_LEN_LONG/SUB_BLOCK + 1][SUMS];
         final Scratch scratch = new Scratch();
         float[] rest, z;                                      // for the refinement of the start time
     }
@@ -99,8 +117,12 @@ final class Subtractor {
      *
      * @param audio the recording starts at audio[at]; there are zeros before and after it
      * @param refine first find the start time that leaves the least power
-     * @param fix see powerLeft */
-    void remove(float[] audio, int at, Signal signal, boolean refine, boolean fix) {
+     * @param fix see powerLeft
+     * @param known the start time if it is known already, as this method returned it, or NO_START
+     * @param longer use the longer filter
+     * @return the first sample of the signal in the recording, or NO_START if no start time was found */
+    int remove(float[] audio, int at, Signal signal, boolean refine, boolean fix, int known, boolean longer) {
+        Filter filter = longer ? LONG : NORMAL;
         byte[] tones = signal.tones();
         double speed = TWO_PI*signal.freq()/SAMPLE_RATE, phase = 0;
         double[] phases = new double[SYMBOLS];
@@ -109,23 +131,25 @@ final class Subtractor {
             phase += speed*SYMBOL_SAMPLES + pulses(tones, s, PHASE_BLOCKS);
             phase %= TWO_PI;
         }
-        int start = startOf(signal, 0);
-        if (refine) {
+        int start = known != NO_START ? known : startOf(signal, 0);
+        boolean search = refine && known == NO_START;
+        if (search) {
             forSymbols((s, my) -> makePhasor(s, phases[s], speed, tones, my));
             float[] power = new float[TRIALS];
             workers.run(TRIALS, (t, worker) -> power[t] = powerLeft(audio, at, startOf(signal, (t - 1)*TRIAL_STEP), signal.freq(), fix, trials[t]));
             // the lowest point of a parabola through the three
             float slope = (power[2] - power[0])/2, bend = (power[2] + power[0] - 2*power[1])/2, shift = -slope/(2*bend);
-            if (!(Math.abs(shift) <= 1)) return;
+            if (!(Math.abs(shift) <= 1)) return NO_START;
             start = startOf(signal, Sums.round(TRIAL_STEP*shift));
         }
         int from = start;
         forSymbols((s, my) -> {
-            if (!refine) makePhasor(s, phases[s], speed, tones, my);
-            sumSymbol(audio, at + from, s, signalEstimate, my);
+            if (!search) makePhasor(s, phases[s], speed, tones, my);
+            sumSymbol(audio, at + from, s, filter, signalEstimate, my);
         });
-        amplitude(signalEstimate);
+        amplitude(filter, signalEstimate);
         forSymbols((s, my) -> removeSymbol(audio, at, from, s, signalEstimate, audio, at + from, my));
+        return start;
     }
 
     /** The first sample of the signal if it is moved by shift samples. */
@@ -204,19 +228,19 @@ final class Subtractor {
     }
 
     /** For each block of 16 samples of y = x c*, with x from at on: the sums of y, y cos and y sin. */
-    private void sumSymbol(float[] audio, int at, int s, Estimate estimate, Scratch my) {
+    private void sumSymbol(float[] audio, int at, int s, Filter filter, Estimate estimate, Scratch my) {
         int first = s*SYMBOL_SAMPLES, out = s*SYMBOL_BLOCKS*SUMS;
         multiply(audio, at + first, phasorR, first, my.a);
         multiply(audio, at + first, phasorI, first, my.b);
         sumBlocks(my.a, estimate.sums, out, 1);
         sumBlocks(my.b, estimate.sums, out + 1, -1);
-        multiply(my.a, 0, BLOCK_COS, 0, my.c);
+        multiply(my.a, 0, filter.blockCos, 0, my.c);
         sumBlocks(my.c, estimate.sums, out + 2, 1);
-        multiply(my.b, 0, BLOCK_COS, 0, my.c);
+        multiply(my.b, 0, filter.blockCos, 0, my.c);
         sumBlocks(my.c, estimate.sums, out + 3, -1);
-        multiply(my.a, 0, BLOCK_SIN, 0, my.c);
+        multiply(my.a, 0, filter.blockSin, 0, my.c);
         sumBlocks(my.c, estimate.sums, out + 4, 1);
-        multiply(my.b, 0, BLOCK_SIN, 0, my.c);
+        multiply(my.b, 0, filter.blockSin, 0, my.c);
         sumBlocks(my.c, estimate.sums, out + 5, -1);
     }
 
@@ -225,29 +249,31 @@ final class Subtractor {
     }
 
     /** The amplitude of the signal at the edges of the blocks. */
-    private static void amplitude(Estimate estimate) {
+    private static void amplitude(Filter filter, Estimate estimate) {
+        int blocks = filter.blocks, half = blocks/2, rows = blocks + 1;
+        double[] turnCos = filter.turnCos, turnSin = filter.turnSin;
         float[] sums = estimate.sums;
         double yr = 0, yi = 0, cr = 0, ci = 0, sr = 0, si = 0;                // running totals of y, y cos and y sin
-        for (int edge = 0, slot = 0; edge <= SUB_BLOCKS + HALF; edge++) {
-            double[] now = estimate.ring[slot];               // the totals at the last 251 edges
-            slot = slot + 1 == RING ? 0 : slot + 1;
+        for (int edge = 0, slot = 0; edge <= SUB_BLOCKS + half; edge++) {
+            double[] now = estimate.ring[slot];               // the totals at the last edges
+            slot = slot + 1 == rows ? 0 : slot + 1;
             now[0] = yr; now[1] = yi; now[2] = cr; now[3] = ci; now[4] = sr; now[5] = si;
-            int q = edge - HALF;                              // its window covers the blocks q - HALF ... q + HALF - 1
+            int q = edge - half;                              // its window covers the blocks q - half ... q + half - 1
             if (q >= 0) {
                 double ar = yr, ai = yi, br = cr, bi = ci, dr = sr, di = si;
-                if (q >= HALF) {
+                if (q >= half) {
                     double[] old = estimate.ring[slot];
                     ar -= old[0]; ai -= old[1]; br -= old[2]; bi -= old[3]; dr -= old[4]; di -= old[5];
                 }
-                double gain = 0.5/(FILTER_LEN/2), cos = TURN_COS[q%FILTER_BLOCKS], sin = TURN_SIN[q%FILTER_BLOCKS];
-                if (q <= HALF) gain *= START_GAIN[q];
-                if (SUB_BLOCKS - q <= HALF) gain *= STOP_GAIN[SUB_BLOCKS - q];
+                double gain = 0.5/(filter.length/2), cos = turnCos[q%blocks], sin = turnSin[q%blocks];
+                if (q <= half) gain *= filter.startGain[q];
+                if (SUB_BLOCKS - q <= half) gain *= filter.stopGain[SUB_BLOCKS - q];
                 estimate.re[q] = (float)((ar + br*cos + dr*sin)*gain);
                 estimate.im[q] = (float)((ai + bi*cos + di*sin)*gain);
             }
             if (edge < SUB_BLOCKS) {
                 int b = edge*SUMS;
-                double c = TURN_COS[edge%FILTER_BLOCKS], s = TURN_SIN[edge%FILTER_BLOCKS];
+                double c = turnCos[edge%blocks], s = turnSin[edge%blocks];
                 yr += sums[b];
                 yi += sums[b + 1];
                 cr += sums[b + 2]*c + -sums[b + 4]*s;
@@ -292,8 +318,8 @@ final class Subtractor {
         if (estimate.rest == null) estimate.rest = new float[REST_LENGTH];
         if (estimate.z == null) estimate.z = new float[2*TRIAL_FFT_FIX];
         float[] rest = estimate.rest, z = estimate.z;
-        for (int s = 0; s < SYMBOLS; s++) sumSymbol(audio, at + start, s, estimate, estimate.scratch);
-        amplitude(estimate);
+        for (int s = 0; s < SYMBOLS; s++) sumSymbol(audio, at + start, s, NORMAL, estimate, estimate.scratch);
+        amplitude(NORMAL, estimate);
         // silence where the signal is outside the recording; after the signal it always is
         Arrays.fill(rest, 0, Math.min(Math.max(-start, 0), SIGNAL_SAMPLES), 0);
         Arrays.fill(rest, Math.max(Math.min(SLOT_SAMPLES - start, SIGNAL_SAMPLES), 0), SIGNAL_SAMPLES, 0);

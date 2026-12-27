@@ -2,11 +2,11 @@
 package io.github.ulterior.express8java;
 
 import static io.github.ulterior.express8java.Constants.*;
+import static io.github.ulterior.express8java.MessageJson.fixed;
 
 import java.io.IOException;
 import java.io.PrintStream;
-import java.math.BigDecimal;
-import java.math.RoundingMode;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
@@ -20,7 +20,7 @@ import java.util.Locale;
 final class DecodeProgram {
     private DecodeProgram() { }
 
-    private static final String USAGE = "usage: decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [--threads N]";
+    private static final String USAGE = "usage: decode <wav> [depth] [hashtable_file] [--png[=FILE]] [--extra-deep] [--json] [--cty.dat[=FILE]] [--threads N]";
 
     public static void main(String[] args) { System.exit(run(args, System.out, System.err)); }
 
@@ -39,12 +39,15 @@ final class DecodeProgram {
 
     private static void decode(String[] args, PrintStream out, PrintStream err) {
         long begin = System.nanoTime();
-        String picture = null, threadsText = null;
-        boolean extraDeep = false, refineFix = false;
+        String picture = null, threadsText = null, countryFile = null;
+        boolean json = false, extraDeep = false, refineFix = false;
         List<String> words = new ArrayList<>();
         for (int i = 0; i < args.length; i++) {
             String arg = args[i];
             if (arg.equals(OPT_EXTRA_DEEP)) extraDeep = true;
+            else if (arg.equals(OPT_JSON)) json = true;
+            else if (arg.equals(OPT_CTY)) countryFile = "";
+            else if (arg.startsWith(OPT_CTY_FILE)) countryFile = arg.substring(OPT_CTY_FILE.length());
             else if (arg.equals(OPT_REFINE_FIX)) refineFix = true;
             else if (arg.equals(OPT_PNG)) picture = "";
             else if (arg.startsWith(OPT_PNG_FILE)) picture = arg.substring(OPT_PNG_FILE.length());
@@ -61,6 +64,7 @@ final class DecodeProgram {
         if (threadsText != null && threads(threadsText) < 1) throw badUsage(OPT_THREADS + " needs a whole number from 1 on");
         int threads = threads(threadsText != null ? threadsText : System.getenv(ENV_THREADS));
 
+        Countries countries = countryFile == null ? null : countries(countryFile);
         short[] samples = read(file);
         Ft8Decoder decoder = threads < 1 ? new Ft8Decoder() : new Ft8Decoder(threads);
         Path callFile = words.size() > 2 ? path(words.get(2)) : null;
@@ -75,11 +79,16 @@ final class DecodeProgram {
         List<Ft8Message> messages = decoder.decode(samples, options);
         messages = messages.subList(0, Math.min(messages.size(), MAX_RESULTS));
 
-        StringBuilder text = new StringBuilder(CSV_HEADER);
+        StringBuilder text = new StringBuilder(json ? "" : CSV_HEADER + (countries == null ? "" : CSV_COUNTRY) + "\n");
         for (int i = 0; i < messages.size(); i++) {
             Ft8Message m = messages.get(i);
-            text.append(String.join(CSV_SEPARATOR, file, Integer.toString(i), m.text(), fixed(m.sync(), 1), Integer.toString(m.snr()), fixed(m.timeOffset(), 1),
-                fixed(m.frequency(), 1), Integer.toString(m.aprioriType()), fixed(m.quality(), 2))).append('\n');
+            if (json) text.append(MessageJson.create(m, file, i, countries));
+            else {
+                text.append(String.join(CSV_SEPARATOR, file, Integer.toString(i), m.text(), fixed(m.sync(), 1), m.snr() + (m.extraDeep() ? EXTRA_DEEP_MARK : ""),
+                    fixed(m.timeOffset(), 1), fixed(m.frequency(), 1), Integer.toString(m.aprioriType()), fixed(m.quality(), 2)));
+                if (countries != null) text.append(CSV_SEPARATOR).append(Countries.senderOf(m.text()).flatMap(countries::find).map(Country::name).orElse(""));
+            }
+            text.append('\n');
         }
         out.print(text);
         out.flush();
@@ -111,6 +120,23 @@ final class DecodeProgram {
         }
     }
 
+    /** The country list is next to the jar of the program, or in a folder above. */
+    private static Path standardCountryFile() throws URISyntaxException {
+        Path folder = Path.of(DecodeProgram.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getParent(), up = folder;
+        while (up != null && !Files.isRegularFile(up.resolve(CTY_FILE))) up = up.getParent();
+        return (up == null ? folder : up).resolve(CTY_FILE);
+    }
+
+    private static Countries countries(String name) {
+        String file = name;
+        try {
+            if (file.isEmpty()) file = standardCountryFile().toString();
+            return Countries.read(Path.of(file));
+        } catch (IOException | URISyntaxException | IllegalArgumentException error) {
+            throw new Stop(EXIT_BAD_INPUT, "cannot read " + file);
+        }
+    }
+
     private static short[] read(String file) {
         try {
             WavFile wav = WavFile.read(path(file));
@@ -121,12 +147,6 @@ final class DecodeProgram {
         } catch (IOException error) {
             throw new Stop(EXIT_BAD_INPUT, "cannot open " + file);
         }
-    }
-
-    /** The number with a fixed number of decimals. An exact half goes to the even digit, as in the C version. */
-    private static String fixed(float x, int decimals) {
-        String text = new BigDecimal(x).setScale(decimals, RoundingMode.HALF_EVEN).toPlainString();
-        return x < 0 && !text.startsWith("-") ? "-" + text : text;
     }
 
     private static void writePicture(String name, short[] samples, List<Ft8Message> messages, SyncCurve sync, PrintStream err) throws IOException {

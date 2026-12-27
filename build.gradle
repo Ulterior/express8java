@@ -5,7 +5,7 @@ plugins {
 }
 
 group = 'io.github.ulterior'
-version = '1.2.0'
+version = '1.3.0'
 description = 'FT8 decoder and encoder in Java'
 
 repositories {
@@ -24,23 +24,23 @@ java {
     withJavadocJar()
 }
 
-tasks.withType(JavaCompile).configureEach {
-    options.release = 17
-    options.encoding = 'UTF-8'
-    options.compilerArgs += ['-Xlint:all', '-Werror']
+allprojects {                                              // the library, and the example in examples/kiwi-sdr-skimmer
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 17
+        options.encoding = 'UTF-8'
+        options.compilerArgs += ['-Xlint:all', '-Werror']
+    }
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+        maxHeapSize = '1g'
+    }
+    tasks.withType(Jar).configureEach {
+        from(rootProject.files('LICENSE', 'NOTICE')) { into 'META-INF' }
+    }
 }
 
 tasks.named('javadoc') {
     options.encoding = 'UTF-8'
-}
-
-tasks.named('test') {
-    useJUnitPlatform()
-    maxHeapSize = '1g'
-}
-
-tasks.withType(Jar).configureEach {
-    from(files('LICENSE', 'NOTICE')) { into 'META-INF' }
 }
 
 tasks.named('jar') {
@@ -70,13 +70,13 @@ distributions {
     main {
         distributionBaseName = 'express8java'
         contents {
-            from(files('LICENSE', 'NOTICE', 'README.md'))
+            from(files('LICENSE', 'NOTICE', 'README.md', 'cty.dat'))
             from(encodeScripts) { into 'bin' }
         }
     }
 }
 
-// One jar with everything in it: java -jar express8java-1.2.0-all.jar decode slot.wav
+// One jar with everything in it: java -jar express8java-1.3.0-all.jar decode slot.wav
 def allJar = tasks.register('allJar', Jar) {
     description = 'Makes one jar with the programs and the library they need.'
     group = 'build'

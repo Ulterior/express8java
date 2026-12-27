@@ -79,7 +79,8 @@ final class Constants {
     static final int FILTER_LEN = 4000;                     // length of the low-pass filter
     static final int SUB_BLOCK = 16;                        // its output is computed every 16th sample
     static final int SUB_BLOCKS = SIGNAL_SAMPLES/SUB_BLOCK;
-    static final int FILTER_BLOCKS = FILTER_LEN/SUB_BLOCK;
+    static final int FILTER_LEN_LONG = 9600;                // the same in the last stage of extraDeep
+    static final int NO_START = Integer.MIN_VALUE;          // the refined start of a signal is not known
     static final int PHASE_BLOCK = 32;                      // samples per phase block
     static final int TRIALS = 3;                            // start times compared by the refinement
     static final int TRIAL_STEP = 90;                       // samples between them
@@ -98,7 +99,7 @@ final class Constants {
     static final int PASSES_FAST = 2;                       // passes per stage at depth 1 ...
     static final int PASSES_FULL = 3;                       //   ... and at depths 2 and 3
     static final int TRIED_TRACKER = 8;                     // added to the depth for failed candidates that were tried with the tracker
-    static final int MAX_PASSES = 10;                       // searches per recording
+    static final int MAX_PASSES = 12;                       // searches per recording
 
     // band searched, Hz
     static final int BAND_LOW = 200;
@@ -216,6 +217,12 @@ final class Constants {
     static final float TRACK_PULSE = 2.2f;                  // a symbol with this many times the usual noise was hit by a pulse
     static final float TRACK_WEAK_TONES = 6.4f;             // mean noise of the tones but the strongest, in units of one tone
     static final float TRACK_TONE_NOISE_MIN = 0.8f;         // least noise of one tone, relative to the mean
+    // A signal that does not decode is tried again as if other stations were in the way: with some tones that are hit by them,
+    // then with other noise in each tone.
+    static final float TRACK_HIT = 0.05f;                   // share of the tones that are hit ...
+    static final float TRACK_HIT_NOISE = 5f;                //   ... and their noise, relative to the usual
+    static final float TRACK_CALM = 0.7f;                   // the noise of a tone is the mean of this share of its powers, the weakest ...
+    static final float TRACK_UNEVEN_MIN = 0.3f;             //   ... but at least this, relative to the mean of the tones
     // what a candidate has to reach: log of its probability against noise alone
     static final float TRACK_QUICK = 15f;                   // in the quick test
     static final float TRACK_FIRST = 12f;                   // with the first model
@@ -224,6 +231,7 @@ final class Constants {
     // exact: this much, and this share of the evidence for a signal.
     static final int TRACK_CHECK_ERRORS = 24;
     static final float TRACK_CHECK_SLACK = 10f;
+    static final float TRACK_CHECK_SLACK_TEXT = 5f;         // the same for a free text or telemetry, but not with the tracker
     static final float TRACK_CHECK_SHARE = 0.01f;
 
     // a-priori decoding: the types of known message
@@ -250,6 +258,7 @@ final class Constants {
     // ==== 4  text and callsigns ==================================================
 
     static final int MSG_LEN = 37;                          // characters of a message
+    static final int WORDS_MAX = 13;                        // of a message
     static final int WORD_LEN = 13;                         // a callsign, with room for < and >
     static final int CALL_LEN = 11;                         // the longest callsign
     static final int BASE_CALL_LEN = 6;                     // a callsign without prefix or suffix
@@ -435,6 +444,24 @@ final class Constants {
     static final int VHF_SERIAL_BITS = 11;
     static final int VHF_SERIAL_MAX = 2047;
 
+    // the countries of cty.dat
+    static final String CTY_FIELD_END = ":";
+    static final int CTY_FIELDS = 8;                        // before the prefixes of a country
+    static final String CTY_COUNTRY_END = ";";
+    static final String CTY_PREFIX_END = ",";
+    static final String CTY_WAE = "*";                      // before the main prefix: only the Worked All Europe award counts the country
+    static final String CTY_WHOLE = "=";                    // before a callsign that is listed by itself
+    static final String CTY_MARKS_FORM = "(?=[(\\[<{~])";     // where the marks behind a prefix begin
+    static final String CTY_NUMBER_FORM = "[-+.0-9]*";
+    static final int CTY_CONTINENT_LEN = 2;
+    static final int CTY_CALL_MAX = 15;                     // length of a callsign
+    static final String CTY_CALL_FORM = "(?=.*[0-9])(?=.*[A-Z])[0-9A-Z/]{3,15}";
+    static final String CTY_NOWHERE_FORM = ".*/[MA]M";      // on the sea or in the air
+    static final String CTY_NO_PREFIX_FORM = "[0-9AMPQR]|QRPP*|FD|FF|AM|MM|LH|LT|LGT";     // after a slash: says nothing about the country
+    static final String CTY_GUANTANAMO_FORM = "KG4(..)?";   // KG4 and two letters is Guantanamo Bay; other KG4 callsigns are in the USA
+    static final String CTY_GUANTANAMO = "KG4";
+    static final String CTY_GUANTANAMO_OTHERS = "K";
+
     // ==== 6  encoder =============================================================
 
     static final int RATE_LOW = SAMPLE_RATE;
@@ -463,6 +490,10 @@ final class Constants {
     static final String OPT_PNG = "--png";
     static final String OPT_PNG_FILE = "--png=";
     static final String OPT_EXTRA_DEEP = "--extra-deep";
+    static final String OPT_JSON = "--json";
+    static final String OPT_CTY = "--cty.dat";              // add the country of the caller, ...
+    static final String OPT_CTY_FILE = "--cty.dat=";        //   ... from another file
+    static final String CTY_FILE = "cty.dat";               // next to the jar, or in a folder above
     static final String OPT_REFINE_FIX = "--refine-fix";    // for command lines made for earlier versions
     static final String OPT_THREADS = "--threads";
     static final String OPT_THREADS_VALUE = "--threads=";
@@ -470,7 +501,9 @@ final class Constants {
     static final String THREADS_FORM = "[0-9]{1,6}";
     static final String EXT_WAV_FORM = "(?i)(?<=.)\\.wav$";
     static final String EXT_PNG = ".png";
-    static final String CSV_HEADER = "filename, index, message, sync, SNR, dr, freq, nap, qual\n";
+    static final String CSV_HEADER = "filename, index, message, sync, SNR, dr, freq, nap, qual";
+    static final String CSV_COUNTRY = ", country";          // with --cty.dat, the last column
+    static final String EXTRA_DEEP_MARK = "*";              // after the SNR of a message that only --extra-deep finds
     static final String CSV_SEPARATOR = ", ";
     static final String ENV_SPECTROGRAM = "FT8_SPECTROGRAM";
     static final String ENV_SPEC_FMIN = "FT8_SPEC_FMIN";

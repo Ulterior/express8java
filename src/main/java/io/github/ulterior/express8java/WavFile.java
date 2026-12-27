@@ -63,6 +63,15 @@ public record WavFile(int sampleRate, short[] samples) {
         return new WavFile(rate, samples);
     }
 
+    /** Makes the bytes of the file.
+     *
+     * @return the bytes */
+    public byte[] toBytes() {
+        ByteBuffer file = start(sampleRate, WAV_MONO, samples.length);
+        for (short sample : samples) file.putShort(sample);
+        return file.array();
+    }
+
     /** Makes the bytes of a WAV file.
      *
      * @param sampleRate samples per second
@@ -71,17 +80,23 @@ public record WavFile(int sampleRate, short[] samples) {
     public static byte[] create(int sampleRate, float[]... channels) {
         int count = 0;
         for (float[] channel : channels) count = Math.max(count, channel.length);
-        int frame = channels.length*SAMPLE_BYTES, size = Math.addExact(Math.multiplyExact(count, frame), WAV_HEADER_LEN) - WAV_HEADER_LEN;
-        ByteBuffer file = ByteBuffer.allocate(WAV_HEADER_LEN + size).order(ByteOrder.LITTLE_ENDIAN);
-        file.put(WAV_RIFF.getBytes(StandardCharsets.ISO_8859_1)).putInt(WAV_HEADER_LEN - WAV_CHUNK_LEN + size);
-        file.put((WAV_WAVE + WAV_FMT).getBytes(StandardCharsets.ISO_8859_1)).putInt(WAV_FMT_LEN).putShort(WAV_PCM).putShort((short)channels.length);
-        file.putInt(sampleRate).putInt(sampleRate*frame).putShort((short)frame).putShort(SAMPLE_BITS);
-        file.put(WAV_DATA.getBytes(StandardCharsets.ISO_8859_1)).putInt(size);
+        ByteBuffer file = start(sampleRate, channels.length, count);
         for (int i = 0; i < count; i++) {
             for (float[] channel : channels) {
                 file.putShort(i < channel.length ? (short)(Math.min(Math.max(channel[i], -1), 1)*SAMPLE_MAX) : 0);
             }
         }
         return file.array();
+    }
+
+    /** A file with its header, and room for the samples. */
+    private static ByteBuffer start(int sampleRate, int channels, int count) {
+        int frame = channels*SAMPLE_BYTES, size = Math.addExact(Math.multiplyExact(count, frame), WAV_HEADER_LEN) - WAV_HEADER_LEN;
+        ByteBuffer file = ByteBuffer.allocate(WAV_HEADER_LEN + size).order(ByteOrder.LITTLE_ENDIAN);
+        file.put(WAV_RIFF.getBytes(StandardCharsets.ISO_8859_1)).putInt(WAV_HEADER_LEN - WAV_CHUNK_LEN + size);
+        file.put((WAV_WAVE + WAV_FMT).getBytes(StandardCharsets.ISO_8859_1)).putInt(WAV_FMT_LEN).putShort(WAV_PCM).putShort((short)channels);
+        file.putInt(sampleRate).putInt(sampleRate*frame).putShort((short)frame).putShort(SAMPLE_BITS);
+        file.put(WAV_DATA.getBytes(StandardCharsets.ISO_8859_1)).putInt(size);
+        return file;
     }
 }

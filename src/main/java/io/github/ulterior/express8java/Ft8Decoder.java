@@ -17,8 +17,9 @@ import java.util.Set;
  * <p>Depth NORMAL has three stages, like WSJT-X while the audio is coming in: decode; subtract those signals from fresh audio;
  * decode what is left. Each decoding stage makes up to 3 passes of search, decode every candidate, subtract the signals found.
  * For everything beyond depth NORMAL one more stage follows: all signals found so far are taken out of fresh audio, with the
- * corrected time refinement, and depth DEEP or the channel tracker (extraDeep) looks at what is left. It only adds messages, so
- * nothing that depth NORMAL decodes can be lost.
+ * corrected time refinement, and depth DEEP or the channel tracker (extraDeep) looks at what is left. With the tracker it
+ * then runs once more, with a longer filter for the subtraction, which leaves more of the stations that are almost on top of
+ * another one. These stages only add messages, so nothing that depth NORMAL decodes can be lost.
  *
  * <p>All candidates of a pass see the same audio, so they are decoded in parallel. Their results are then used in the order of
  * the candidates, so the messages do not depend on the number of threads. */
@@ -40,6 +41,7 @@ public final class Ft8Decoder {
     // The audio as received, as it is in this stage, and as it was after the middle stage.
     private final float[] received = new float[AUDIO_LENGTH], audio = new float[AUDIO_LENGTH], middle = new float[AUDIO_LENGTH];
     private final List<Signal> signals = new ArrayList<>();   // what was found so far
+    private final int[] starts = new int[MAX_DECODES];        // their refined starts, see Subtractor.remove
     private final List<Ft8Message> messages = new ArrayList<>();
     private final Set<Integer> mine = new HashSet<>();        // which of them this stage knows
     private DecodeDepth depth;
@@ -149,11 +151,12 @@ public final class Ft8Decoder {
         band.reset();
         sync = null;
         System.arraycopy(received, 0, audio, 0, AUDIO_LENGTH);
-        if (depth == DecodeDepth.FAST) passes(PASSES_FAST, SYNCMIN_NORMAL, apriori, 0, false);
+        if (depth == DecodeDepth.FAST) passes(PASSES_FAST, SYNCMIN_NORMAL, apriori, 0, false, false);
         else {
-            passes(PASSES_FULL, SYNCMIN_EARLY, List.of(), 0, false);
+            passes(PASSES_FULL, SYNCMIN_EARLY, List.of(), 0, false, false);
             fullStage(apriori);
-            if (extraDeep || depth == DecodeDepth.DEEP || options.refineFix()) oneMoreStage(apriori);
+            if (extraDeep || depth == DecodeDepth.DEEP || options.refineFix()) oneMoreStage(apriori, false);
+            if (extraDeep) oneMoreStage(apriori, true);
         }
         return List.copyOf(messages);
     }
@@ -165,19 +168,19 @@ public final class Ft8Decoder {
     private void fullStage(List<CandidateDecoder.Apriori> apriori) {
         List<Signal> early = List.copyOf(signals);
         System.arraycopy(received, 0, middle, 0, AUDIO_LENGTH);
-        for (Signal s : early) if (isEarly(s)) subtractor.remove(middle, LEAD_IN, s, false, false);
+        for (Signal s : early) if (isEarly(s)) subtractor.remove(middle, LEAD_IN, s, false, false, NO_START, false);
         // continue from there, with the end as received
         System.arraycopy(received, 0, audio, 0, AUDIO_LENGTH);
         System.arraycopy(middle, 0, audio, 0, LEAD_IN + MIDDLE_SAMPLES);
-        for (Signal s : early) if (!isEarly(s)) subtractor.remove(audio, LEAD_IN, s, true, false);
-        passes(PASSES_FULL, SYNCMIN_NORMAL, apriori, early.size(), false);
+        for (Signal s : early) if (!isEarly(s)) subtractor.remove(audio, LEAD_IN, s, true, false, NO_START, false);
+        passes(PASSES_FULL, SYNCMIN_NORMAL, apriori, early.size(), false, false);
     }
 
-    /** What goes beyond depth 2, on what is left of the recording. */
-    private void oneMoreStage(List<CandidateDecoder.Apriori> apriori) {
+    /** What goes beyond depth 2, on what is left of the recording. longer: with the longer filter */
+    private void oneMoreStage(List<CandidateDecoder.Apriori> apriori, boolean longer) {
         System.arraycopy(received, 0, audio, 0, AUDIO_LENGTH);
-        for (Signal s : signals) subtractor.remove(audio, LEAD_IN, s, true, true);
-        passes(PASSES_FULL, extraDeep ? SYNCMIN_TRACK : depth == DecodeDepth.DEEP ? SYNCMIN_DEEP : SYNCMIN_NORMAL, apriori, 0, true);
+        for (int i = 0; i < signals.size(); i++) starts[i] = subtractor.remove(audio, LEAD_IN, signals.get(i), true, true, starts[i], longer);
+        passes(PASSES_FULL, extraDeep ? SYNCMIN_TRACK : depth == DecodeDepth.DEEP ? SYNCMIN_DEEP : SYNCMIN_NORMAL, apriori, 0, true, longer);
     }
 
     /** Decodes and subtracts the signals in the audio.
@@ -186,8 +189,9 @@ public final class Ft8Decoder {
      * @param threshold least strength of a candidate
      * @param apriori what is known about messages
      * @param known how many of the signals were already known at the start
-     * @param beyond is this the stage that goes beyond depth 2? */
-    private void passes(int count, float threshold, List<CandidateDecoder.Apriori> apriori, int known, boolean beyond) {
+     * @param beyond is this a stage that goes beyond depth 2?
+     * @param longer subtract with the longer filter */
+    private void passes(int count, float threshold, List<CandidateDecoder.Apriori> apriori, int known, boolean beyond, boolean longer) {
         final boolean track = beyond && extraDeep;
         final int full = beyond ? depth.level : Math.min(depth.level, DEPTH_NORMAL);
         mine.clear();
@@ -214,7 +218,7 @@ public final class Ft8Decoder {
                 Signal signal = results[i].signal;
                 if (signal != null) {
                     add(signal, beyond);
-                    subtractor.remove(audio, LEAD_IN, signal, false, false);
+                    subtractor.remove(audio, LEAD_IN, signal, false, false, NO_START, longer);
                 } else if (results[i].failure != Band.Failure.TRY_AGAIN) band.recordFailure(candidates.get(i), method, results[i].failure);
             }
         }
@@ -235,8 +239,9 @@ public final class Ft8Decoder {
         }
         if (messages.size() >= MAX_DECODES) return;
         mine.add(messages.size());
+        starts[signals.size()] = NO_START;
         signals.add(signal);
         messages.add(new Ft8Message(text, Sums.round(signal.snr()), signal.time() - NOMINAL_START, signal.freq(), signal.sync(),
-            1 - (signal.errors() + signal.distance())/QUAL_SCALE, signal.ap()));
+            1 - (signal.errors() + signal.distance())/QUAL_SCALE, signal.ap(), beyond && extraDeep));
     }
 }

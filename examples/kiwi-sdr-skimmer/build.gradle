@@ -1,0 +1,22 @@
+plugins {
+    id 'java'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation rootProject
+    testImplementation platform('org.junit:junit-bom:5.14.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// One jar with everything in it: java -jar kiwi-sdr-skimmer.jar 14074
+tasks.named('jar') {
+    dependsOn configurations.runtimeClasspath
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest { attributes 'Main-Class': 'io.github.ulterior.kiwisdrskimmer.KiwiSdrSkimmer' }
+    from({ configurations.runtimeClasspath.collect { zipTree(it) } }) { exclude 'module-info.class', 'META-INF/MANIFEST.MF', 'META-INF/maven/**' }
+}
