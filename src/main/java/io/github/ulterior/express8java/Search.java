@@ -19,6 +19,7 @@ final class Search {
         // for each bin of a task: the 7 sync tones of each array, all tones of the same symbols, and the match
         final float[][] sync = new float[COSTAS_ARRAYS][MATCH_TASK], all = new float[COSTAS_ARRAYS][MATCH_TASK];
         final float[] match = new float[MATCH_TASK];
+        final Fft fft = Fft.of(SPEC_FFT/2);
         final int[] tones = new int[SYNC_LAGS*COSTAS_ARRAYS*COSTAS_LEN], symbols = new int[SYNC_LAGS*COSTAS_ARRAYS*COSTAS_LEN];     // places of their rows, for each lag
     }
 
@@ -80,7 +81,7 @@ final class Search {
             int row = j*SPEC_BINS;
             System.arraycopy(audio, at + j*SPEC_STEP, my.x, 0, SYMBOL_SAMPLES);
             Arrays.fill(my.x, SYMBOL_SAMPLES, SPEC_FFT, 0);
-            Fft.powerSpectrum(my.x, spectra, row, high + TOP_TONE, SPEC_SCALE);
+            Fft.powerSpectrum(my.fft, my.x, spectra, row, high + TOP_TONE, SPEC_SCALE);
             float[] s = spectra;
             if (Vectors.USED) Vectors.CODE.toneSums(s, toneSums, row + low - 1, row + high);
             else for (int i = row + low - 1; i < row + high; i++) toneSums[i] = s[i] + s[i + 2] + s[i + 4] + s[i + 6] + s[i + 8] + s[i + 10] + s[i + 12];
@@ -93,7 +94,7 @@ final class Search {
         for (int j = task*BASE_TASK; j < Math.min((task + 1)*BASE_TASK, BASE_SPECTRA); j++) {
             int from = at + j*(SPEC_FFT/2);
             for (int i = 0; i < SPEC_FFT; i++) my.x[i] = audio[from + i]*window[i];
-            Fft.powerSpectrum(my.x, my.power, 0, SPEC_BINS, 1);
+            Fft.powerSpectrum(my.fft, my.x, my.power, 0, SPEC_BINS, 1);
             for (int i = 0; i < SPEC_BINS; i++) sum[i] += my.power[i];
         }
     }

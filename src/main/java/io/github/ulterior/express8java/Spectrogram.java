@@ -191,10 +191,11 @@ public final class Spectrogram {
         float[][] power = new float[rows][width];
         double[] window = Tables.nuttallWindow(SPEC_FFT);
         float[] x = new float[SPEC_FFT + 2], line = new float[SPEC_BINS];
+        Fft fft = Fft.of(SPEC_FFT/2);
         for (int r = 0; r < rows; r++) {
             float sum = 0;
             for (int i = 0; i < SPEC_FFT; i++) sum += x[i] = (float)(audio[first + r*SPEC_STEP + i]*window[i]);
-            Fft.powerSpectrum(x, line, 0, SPEC_BINS, 1);
+            Fft.powerSpectrum(fft, x, line, 0, SPEC_BINS, 1);
             for (int i = 0; i < width; i++) power[r][i] = low + i == 0 ? sum*sum : line[low + i - 1];
         }
         double[] noise = noiseLevels(power, width);

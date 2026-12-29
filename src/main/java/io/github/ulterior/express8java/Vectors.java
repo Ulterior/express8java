@@ -26,6 +26,9 @@ abstract class Vectors {
 
     abstract Tracker tracker();
 
+    /** See Fft.of. */
+    abstract Fft fft(int length);
+
     /** z = soft + the messages from the three checks of each bit */
     abstract void sumBits(float[] soft, float[] toBit, float[] z);
 

@@ -20,6 +20,7 @@ final class Band {
 
     private record Attempt(float freq, float time, int pass, int next, Failure failure, int method) { }
 
+    private final Fft fft = Fft.of(BAND_FFT/2);
     private final float[] z = new float[BAND_FFT];
     private final float[][] res = new float[2][BAND_MAX_BIN], ims = new float[2][BAND_MAX_BIN];
     private final float[] energies = new float[BAND_BLOCK], moves = new float[BAND_BLOCK];
@@ -55,7 +56,7 @@ final class Band {
     void update(float[] audio, int at) {
         int c = passes > 0 ? 1 - current : 0;
         System.arraycopy(audio, at, z, 0, BAND_FFT);
-        Fft.RECORDING.complexForward(z);
+        fft.forward(z);
         float[] re = res[c], im = ims[c], reBefore = res[1 - c], imBefore = ims[1 - c];
         Fft.realBand(z, re, im, low, high);
         double energySum = 0, changeSum = 0;

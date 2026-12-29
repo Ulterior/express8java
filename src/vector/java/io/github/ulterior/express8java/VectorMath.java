@@ -3,6 +3,7 @@ package io.github.ulterior.express8java;
 
 import static io.github.ulterior.express8java.Constants.*;
 
+import io.github.dsheirer.dsp.fft.VectorComplexFFT256;
 import jdk.incubator.vector.FloatVector;
 import jdk.incubator.vector.IntVector;
 import jdk.incubator.vector.VectorMask;
@@ -17,6 +18,14 @@ final class VectorMath extends Vectors {
     }
 
     @Override Tracker tracker() { return new VectorTracker(); }
+
+    @Override Fft fft(int length) {
+        VectorComplexFFT256 fft = new VectorComplexFFT256(length);
+        return new Fft() {
+            @Override void forward(float[] z) { fft.forward(z, 0); }
+            @Override void inverse(float[] z) { fft.inverse(z, 0, false); }
+        };
+    }
 
     private static final VectorSpecies<Float> V8 = FloatVector.SPECIES_256;
     private static final VectorSpecies<Integer> I8 = IntVector.SPECIES_256;

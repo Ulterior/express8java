@@ -3,30 +3,37 @@ package io.github.ulterior.express8java;
 
 import static io.github.ulterior.express8java.Constants.*;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.jtransforms.fft.FloatFFT_1D;
 
-/** The FFTs of the decoder: complex, in single precision, in place, by JTransforms. A plan can be shared by threads. */
-final class Fft {
-    private Fft() { }
+/** An FFT: complex, in single precision, in place. An object is for one thread. The transforms are those of JTransforms, or with vector
+ * instructions and a recent Java those of sdrtrunk, which are about three times as fast. */
+abstract class Fft {
+    /** The numbers of each are real and imaginary part in turn. The result is not scaled. */
+    abstract void forward(float[] z);
+    abstract void inverse(float[] z);
 
-    static final FloatFFT_1D SPECTRUM = new FloatFFT_1D(SPEC_FFT/2), RECORDING = new FloatFFT_1D(BAND_FFT/2),
-        CANDIDATE = new FloatFFT_1D(DOWN_FFT);
+    static Fft of(int length) {
+        if (Vectors.USED && Runtime.version().feature() >= VECTOR_FFT_JAVA) return Vectors.CODE.fft(length);
+        FloatFFT_1D plan = PLANS.computeIfAbsent(length, FloatFFT_1D::new);
+        return new Fft() {
+            @Override void forward(float[] z) { plan.complexForward(z); }
+            @Override void inverse(float[] z) { plan.complexInverse(z, false); }
+        };
+    }
 
-    private static final class Trial { static final FloatFFT_1D PLAN = new FloatFFT_1D(TRIAL_FFT); }
-    private static final class Zoom { static final FloatFFT_1D PLAN = new FloatFFT_1D(ZOOM_FFT); }
-
-    /** For the refinement of the start time, and for the corrected one. */
-    static FloatFFT_1D trial() { return Trial.PLAN; }
-    static FloatFFT_1D zoom() { return Zoom.PLAN; }
+    /** Threads can share these. */
+    private static final Map<Integer, FloatFFT_1D> PLANS = new ConcurrentHashMap<>();
 
     // A real sequence of length 2M packed as z(n) = x(2n) + i x(2n+1) has the spectrum
     //   X(k) = 1/2 [ Z(k) + Z*(M-k) ] - i/2 e^(-2 pi i k/2M) [ Z(k) - Z*(M-k) ],
     // so a complex FFT of half the length and this step replace a real FFT.
 
-    /** |X(k)|^2 for k = 1 ... count of the 3840 real samples in x, times scale, to power[at ...]. x is overwritten and
+    /** |X(k)|^2 for k = 1 ... count of the 3840 real samples in x, times scale, to power[at ...]. fft: of half as many. x is overwritten and
      * needs room for 3842 numbers. */
-    static void powerSpectrum(float[] x, float[] power, int at, int count, float scale) {
-        SPECTRUM.complexForward(x);
+    static void powerSpectrum(Fft fft, float[] x, float[] power, int at, int count, float scale) {
+        fft.forward(x);
         x[2*SPEC_BINS] = x[0];
         x[2*SPEC_BINS + 1] = x[1];
         float[] wr = Tables.SPEC_TWIDDLE_R, wi = Tables.SPEC_TWIDDLE_I;

@@ -24,6 +24,7 @@ final class CandidateDecoder {
     private static final int GROUP = TONES*TONES;             // patterns of two symbols
 
     private final LdpcDecoder ldpc = new LdpcDecoder();
+    private final Fft fft = Fft.of(DOWN_FFT);
     private final float[] z = new float[2*DOWN_FFT], re = new float[DOWN_SAMPLES + LANES], im = new float[DOWN_SAMPLES + LANES];
     private final float[] productR = new float[DOWN_SYMBOL], productI = new float[DOWN_SYMBOL];
     private final float[] y = new float[2*TONES*4], toneR = new float[TONES], toneI = new float[TONES];
@@ -257,7 +258,7 @@ final class CandidateDecoder {
             z[high] *= t;
             z[high + 1] *= t;
         }
-        Fft.CANDIDATE.complexInverse(z, false);
+        fft.inverse(z);
         float scale = 1/(float)Math.sqrt((float)BAND_FFT*DOWN_FFT);
         if (Vectors.USED) {
             Vectors.CODE.split(z, scale, re, im, DOWN_SAMPLES);

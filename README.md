@@ -6,8 +6,8 @@ It is all Java, with no native libraries. One start option makes it [faster](#ve
 **Decodes signals down to about -23 dB SNR, up to about 1.8 dB weaker than the standard WSJT-X decoder does.** See
 [Sensitivity](https://github.com/Ulterior/express8c#sensitivity) of the C version, which finds the same.
 
-**New in 1.6: much faster, with [vector instructions](#vector-instructions).** With `--extra-deep` the decoder now takes about half the time of
-version 1.3 in the test recordings, and a quarter to a third less without it. They have to be switched on with a start option.
+**New in 1.6: much faster, with [vector instructions](#vector-instructions).** On Java 25 the decoder now takes about
+half the time of version 1.3 in the test recordings, and even less with `--extra-deep`. They have to be switched on with a start option.
 
 **Also new in 1.6: `--extra-deep` finds 2% more in busy slots,** as [express8c 1.6.0](https://github.com/Ulterior/express8c/blob/main/OPTIMIZATIONS.md#overlapping-stations-together-version-16)
 does. It takes stations that overlap out of the recording together, which uncovers weaker ones below them. In 4,293 slots from KiwiSDR receivers express8c
@@ -65,7 +65,7 @@ That found 10 to 16 more messages in the 54 test recordings and lost none.
 | [express8c](https://github.com/Ulterior/express8c) (C) | 15 ms | 34 ms | 75 ms | 9 ms | 20 ms | 44 ms |
 | [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 114 ms | 240 ms | 504 ms | 94 ms | 214 ms | 402 ms |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 45 ms | 96 ms | 175 ms | 25 ms | 54 ms | 99 ms |
-| [express8java](https://github.com/Ulterior/express8java) (Java 25, vector instructions) | 57 ms | 115 ms | 206 ms | 32 ms | 66 ms | 128 ms |
+| [express8java](https://github.com/Ulterior/express8java) (Java 25, vector instructions) | 35 ms | 79 ms | 153 ms | 19 ms | 45 ms | 93 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 19 ms | 43 ms | 91 ms | 11 ms | 26 ms | 53 ms |
 
 ST is 1 thread and MT4 is 4 threads, which share the 2 cores here. The times are averages per 15-second recording over the
@@ -81,7 +81,7 @@ With `--extra-deep` all of them find 491 at depth 2 and 503 at depth 3 since ver
 | [express8c](https://github.com/Ulterior/express8c) (C) | 126 ms | 207 ms | 74 ms | 117 ms |
 | [express8js](https://github.com/Ulterior/express8js) (JavaScript, Node.js 22) | 820 ms | 1255 ms | 640 ms | 915 ms |
 | [express8net](https://github.com/Ulterior/express8net) (C#, .NET 10) | 284 ms | 423 ms | 160 ms | 232 ms |
-| [express8java](https://github.com/Ulterior/express8java) (Java 25, vector instructions) | 327 ms | 488 ms | 192 ms | 292 ms |
+| [express8java](https://github.com/Ulterior/express8java) (Java 25, vector instructions) | 264 ms | 403 ms | 151 ms | 235 ms |
 | [express8rust](https://github.com/Ulterior/express8rust) (Rust) | 160 ms | 254 ms | 94 ms | 146 ms |
 
 It is a translation of [express8c](https://github.com/Ulterior/express8c), the C version. On the 54 test
@@ -311,11 +311,11 @@ The list is [cty.dat](https://www.country-files.com) by Jim Reisert AD1C, next t
 
 | Depth | How it works | Decodes in the 54 test recordings | 1 thread | 4 threads |
 |---|---|---|---|---|
-| 1, `FAST` | One stage, basic error correction | 353 | 57 ms | 32 ms |
-| 2, `NORMAL` | Three stages, stronger error correction, a second try for signals that do not decode | 430 | 115 ms | 66 ms |
-| 3, `DEEP` | All of depth 2, then weaker candidates and harder error correction on what is left | 447 | 206 ms | 128 ms |
-| 2 `--extra-deep` | All of depth 2, then follows the phase of the signals that are left, see [below](#--extra-deep) | 491 | 327 ms | 192 ms |
-| 3 `--extra-deep` | The same, and tries harder | 503 | 488 ms | 292 ms |
+| 1, `FAST` | One stage, basic error correction | 353 | 35 ms | 19 ms |
+| 2, `NORMAL` | Three stages, stronger error correction, a second try for signals that do not decode | 430 | 79 ms | 45 ms |
+| 3, `DEEP` | All of depth 2, then weaker candidates and harder error correction on what is left | 447 | 153 ms | 93 ms |
+| 2 `--extra-deep` | All of depth 2, then follows the phase of the signals that are left, see [below](#--extra-deep) | 491 | 264 ms | 151 ms |
+| 3 `--extra-deep` | The same, and tries harder | 503 | 403 ms | 235 ms |
 
 The times are averages per recording for a decoder that stays in memory, measured like those at the top, with [vector instructions](#vector-instructions).
 
@@ -553,12 +553,14 @@ option, it works in the same way, but more slowly. The messages are the same.
 
 | 1 thread, Java 25 | Depth 1 | Depth 2 | Depth 3 | Depth 2, `--extra-deep` | Depth 3, `--extra-deep` |
 |---|---|---|---|---|---|
-| With vector instructions | 57 ms | 115 ms | 206 ms | 327 ms | 488 ms |
+| With vector instructions | 35 ms | 79 ms | 153 ms | 264 ms | 403 ms |
 | Without | 73 ms | 150 ms | 278 ms | 556 ms | 857 ms |
 
-Java 17 and 21 gain about as much, but Java 25 is the fastest.
+From Java 24 on the Fourier transforms use them, too: those of [sdrtrunk](https://github.com/DSheirer/sdrtrunk), about three times as fast as
+those of JTransforms. On older versions they would be slower, so there only the rest gains: Java 21 takes about 17% less time at depth 3, and a third less with
+`--extra-deep`.
 
-The first slot after the start takes about 3 s with vector instructions, instead of 1 to 2 s, because the JVM compiles more. From the second one on they are faster.
+The first slot after the start takes 3 to 4 s with vector instructions, instead of 1 to 2 s, because the JVM compiles more. From the second one on they are faster.
 So they are for programs that keep running, like `kiwi-sdr-skimmer`; the decoder program, which decodes one recording, does without them.
 To switch them off, use `-Dexpress8java.vectors=false`. Java prints a warning that the module is an "incubator module": it is not final yet and
 may be renamed in later versions of Java. Leave the option out then, and the decoder works without it.
@@ -586,5 +588,6 @@ Copyright (C) 2026 Leo, LY1H. License: [GPL v3](LICENSE), without any warranty.
 express8java is based on [express8c](https://github.com/Ulterior/express8c), which is based on
 [express8](https://codeberg.org/hydrogen18/express8) by Eric Urban and, through it, on
 [WSJT-X](https://wsjt.sourceforge.io) by Joe Taylor, K1JT, and the WSJT Development Group. The Fourier transforms are
-those of [JTransforms](https://github.com/wendykierp/JTransforms) by Piotr Wendykier. Copies and modified versions must
+those of [JTransforms](https://github.com/wendykierp/JTransforms) by Piotr Wendykier, and with vector instructions those of
+[sdrtrunk](https://github.com/DSheirer/sdrtrunk) by Dennis Sheirer and its contributors. Copies and modified versions must
 keep the credits in [NOTICE](NOTICE).

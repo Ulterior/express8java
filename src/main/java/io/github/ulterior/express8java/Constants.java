@@ -726,6 +726,7 @@ final class Constants {
     // vector instructions, see Vectors
     static final String VECTOR_MODULE = "jdk.incubator.vector";
     static final String VECTOR_CLASS = "VectorMath";
+    static final int VECTOR_FFT_JAVA = 24;                  // the FFT with vector instructions is slower than the other one before this version of Java
     static final String PROPERTY_VECTORS = "express8java.vectors";          // "false" switches them off
     static final String PROPERTY_VM_INFO = "java.vm.info";
     static final String VM_QUICK = "emulated-client";       // in it, if there is only the quick compiler

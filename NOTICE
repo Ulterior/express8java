@@ -65,6 +65,19 @@ They are not part of this repository. Gradle downloads them, and the distributio
     (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+Source code from sdrtrunk
+-------------------------
+
+The Fourier transforms with vector instructions, the files in src/vector/java/io/github/dsheirer/dsp/fft/,
+are from sdrtrunk by Dennis Sheirer and its contributors: https://github.com/DSheirer/sdrtrunk
+
+    Copyright (C) 2014-2026 Dennis Sheirer
+
+They are free software under version 3 of the GNU General Public License, or any later version. Two of them are
+changed: VectorComplexFFT256.java and VectorMoves256.java say how. MixedRadixComplexFFT.java follows JTransforms, whose
+license is above and in that file.
+
+
 The country list
 ----------------
 

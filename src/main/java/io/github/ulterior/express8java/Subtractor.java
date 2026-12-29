@@ -107,6 +107,7 @@ final class Subtractor {
         final double[][] ring = new double[FILTER_LEN_LONG/SUB_BLOCK + 1][SUMS];
         final Scratch scratch = new Scratch();
         float[] rest, z;                                      // for the refinement of the start time
+        Fft trial, zoom;                                      // for that, and for the corrected one
     }
 
     /** Working memory of one thread: numbers for each sample of a symbol. */
@@ -374,9 +375,13 @@ final class Subtractor {
         for (int s = 0; s < SYMBOLS; s++) removeSymbol(audio, at, start, s, estimate, rest, 0, estimate.scratch);
         final float df = (float)SAMPLE_RATE/SLOT_SAMPLES;
         int low = (int)((freq - BAND_BELOW*BAUD)/df), high = (int)((freq + BAND_ABOVE*BAUD)/df);
-        if (fix) return bandPower(rest, z, low, high);
+        if (fix) {
+            if (estimate.zoom == null) estimate.zoom = Fft.of(ZOOM_FFT);
+            return bandPower(rest, z, low, high, estimate.zoom);
+        }
         System.arraycopy(rest, 0, z, 0, 2*half);
-        Fft.trial().complexForward(z);
+        if (estimate.trial == null) estimate.trial = Fft.of(TRIAL_FFT);
+        estimate.trial.forward(z);
         double sum = 0;
         for (int i = low; i <= high; i++) {
             double re, im;
@@ -412,7 +417,7 @@ final class Subtractor {
     }
 
     /** The power of the signal in x between two bins of the spectrum of the whole recording, both included. */
-    private static float bandPower(float[] x, float[] z, int from, int to) {
+    private static float bandPower(float[] x, float[] z, int from, int to, Fft fft) {
         final int middle = (from + to)/2, blocks = SIGNAL_SAMPLES/ZOOM;
         float[] taps = new float[2*ZOOM_ORDER*ZOOM_ROW], now = new float[2*ZOOM_ORDER*(1 + LANES)];     // the six products of a block, and working memory
         for (int n = 0; n < ZOOM_ORDER*ZOOM; n++) {           // the latest sample has the first tap
@@ -438,7 +443,7 @@ final class Subtractor {
         z[2*blocks + 1] = oneI;
         z[2*blocks + 2] = twoR;
         z[2*blocks + 3] = twoI;
-        Fft.zoom().complexForward(z);
+        fft.forward(z);
         double sum = 0;
         for (int i = from; i <= to; i++) {
             float r = z[2*(i%ZOOM_FFT)], q = z[2*(i%ZOOM_FFT) + 1];
