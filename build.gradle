@@ -5,7 +5,7 @@ plugins {
 }
 
 group = 'io.github.ulterior'
-version = '1.3.0'
+version = '1.6.0'
 description = 'FT8 decoder and encoder in Java'
 
 repositories {
@@ -19,13 +19,27 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// The loops with vector instructions use a module of Java that is not final yet, so they are compiled by themselves. The library looks for
+// them at run time, see Vectors.java.
+def vectorModule = 'jdk.incubator.vector'
+sourceSets {
+    vector { compileClasspath += sourceSets.main.output }
+}
+tasks.named('compileVectorJava') {
+    options.encoding = 'UTF-8'
+    sourceCompatibility = '17'
+    targetCompatibility = '17'
+    options.compilerArgs = ['--add-modules', vectorModule, '-Xlint:-options']
+}
+tasks.named('jar') { from sourceSets.vector.output }
+
 java {
     withSourcesJar()
     withJavadocJar()
 }
 
 allprojects {                                              // the library, and the example in examples/kiwi-sdr-skimmer
-    tasks.withType(JavaCompile).configureEach {
+    tasks.withType(JavaCompile).matching { it.name != 'compileVectorJava' }.configureEach {
         options.release = 17
         options.encoding = 'UTF-8'
         options.compilerArgs += ['-Xlint:all', '-Werror']
@@ -38,6 +52,20 @@ allprojects {                                              // the library, and t
         from(rootProject.files('LICENSE', 'NOTICE')) { into 'META-INF' }
     }
 }
+
+tasks.named('sourcesJar') { from sourceSets.vector.allSource }
+
+// The tests run without the vector instructions; vectorTest runs those of the decoder with them.
+tasks.named('test') { classpath += sourceSets.vector.output }
+def vectorTest = tasks.register('vectorTest', Test) {
+    description = 'Runs the tests of the decoder with vector instructions.'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath + sourceSets.vector.output
+    filter { includeTestsMatching '*DecoderTest' }
+    jvmArgs '--add-modules', vectorModule
+}
+tasks.named('check') { dependsOn vectorTest }
 
 tasks.named('javadoc') {
     options.encoding = 'UTF-8'
@@ -76,14 +104,14 @@ distributions {
     }
 }
 
-// One jar with everything in it: java -jar express8java-1.3.0-all.jar decode slot.wav
+// One jar with everything in it: java -jar express8java-1.6.0-all.jar decode slot.wav
 def allJar = tasks.register('allJar', Jar) {
     description = 'Makes one jar with the programs and the library they need.'
     group = 'build'
     archiveClassifier = 'all'
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     manifest { attributes 'Main-Class': "${programs}.Main" }
-    from(sourceSets.main.output)
+    from(sourceSets.main.output, sourceSets.vector.output)
     from({ configurations.runtimeClasspath.collect { zipTree(it) } }) { exclude 'module-info.class', 'META-INF/MANIFEST.MF', 'META-INF/maven/**' }
 }
 

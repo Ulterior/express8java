@@ -4,3 +4,4 @@ gradlew text eol=lf
 *.wav binary
 *.png binary
 *.jar binary
+examples/kiwi-sdr-skimmer/kiwi-sdr-skimmer text eol=lf

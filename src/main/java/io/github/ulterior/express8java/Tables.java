@@ -11,12 +11,12 @@ final class Tables {
 
     // ---- the LDPC code: see LdpcCode -------------------------------------------------------
 
-    /** The bit at place t of check m: CHECK_BIT[t*LDPC_M + m]. A missing 7th one is bit LDPC_N, which is always 0. */
+    /** The bit at place t of check m: CHECK_BIT[t*CHECK_PAD + m]. A missing one is bit LDPC_N, which is always 0. */
     static final int[] CHECK_BIT = new int[EDGES];
     /** The places where there is no such bit. */
     static final int[] CHECK_MISSING;
-    /** The three checks of each bit, as places in tables like CHECK_BIT. */
-    static final int[] BIT_EDGE = new int[BIT_CHECKS*LDPC_N];
+    /** The three checks of each bit, as places in tables like CHECK_BIT. Those of the bits past the last one are place EDGES. */
+    static final int[] BIT_EDGE = new int[BIT_CHECKS*BIT_PAD];
 
     // ---- demodulation ----------------------------------------------------------------------
 
@@ -35,12 +35,13 @@ final class Tables {
 
     static {
         Arrays.fill(CHECK_BIT, LDPC_N);
+        Arrays.fill(BIT_EDGE, EDGES);
         int[] count = new int[LDPC_N];
         for (int m = 0; m < LDPC_M; m++) {
             for (int t = 0; t < LdpcTables.CHECKS[m].length; t++) {
-                int bit = LdpcTables.CHECKS[m][t] - 1, edge = t*LDPC_M + m;
+                int bit = LdpcTables.CHECKS[m][t] - 1, edge = t*CHECK_PAD + m;
                 CHECK_BIT[edge] = bit;
-                BIT_EDGE[count[bit]++*LDPC_N + bit] = edge;
+                BIT_EDGE[count[bit]++*BIT_PAD + bit] = edge;
             }
         }
         int[] missing = new int[EDGES];

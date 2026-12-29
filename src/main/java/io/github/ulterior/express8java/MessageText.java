@@ -94,6 +94,29 @@ final class MessageText {
         int n3 = new BitReader(bits, N3_BIT).get(TYPE_BITS);
         return i3(bits) == I3_N3 && (n3 == N3_FREE_TEXT || n3 == N3_TELEMETRY);
     }
+    private static long number(byte[] bits, int from, int count) {
+        long n = 0;
+        for (int i = from; i < from + count; i++) n = 2*n + bits[i];
+        return n;
+    }
+
+    /** Is it of a kind that stations hardly send, but random bits often are? In a standard message /R at a callsign, /P at both, or R
+     * with a locator; the contest messages; and a callsign of the greatest length. */
+    static boolean isRare(byte[] bits) {
+        boolean first = bits[SUFFIX_1_BIT] != 0, second = bits[SUFFIX_2_BIT] != 0;
+        boolean rogerGrid = bits[ROGER_BIT] != 0 && number(bits, GRID4_BIT, GRID4_BITS) <= MAX_GRID4;
+        int n3 = n3(bits);
+        switch (i3(bits)) {
+            case I3_N3: return n3 == N3_FIELD_DAY || n3 == N3_FIELD_DAY_2 || n3 == N3_WSPR;
+            case I3_RTTY, I3_EU_VHF: return true;
+            case I3_NONSTANDARD:                              // the callsign follows a hash; blanks can be on either side of it
+                long call = number(bits, HASH12, CALL58_BITS);
+                return call >= CALL58_LONG && call%HASH_CHARS.length() != 0;
+            case I3_STANDARD: return first || second || rogerGrid;
+            default: return first && second || rogerGrid;
+        }
+    }
+
     private static int i3(byte[] bits) { return new BitReader(bits, I3_BIT).get(TYPE_BITS); }
     private static int n3(byte[] bits) { return new BitReader(bits, N3_BIT).get(TYPE_BITS); }
 

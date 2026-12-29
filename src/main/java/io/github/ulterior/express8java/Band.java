@@ -12,7 +12,8 @@ import java.util.List;
  * <p>Between passes only the signals just decoded are subtracted. Most candidates are far from them in frequency, so the next
  * pass would demodulate the same data and fail in the same way. For every pass the energy of the change in each 1 Hz block of
  * the spectrum is kept. A candidate that failed is skipped if the changes since then, within the band it is demodulated from,
- * add up to less than 1e-8 of that band's energy (-80 dB). */
+ * add up to less than 1e-8 of that band's energy (-80 dB). Beyond depth 2 every stage subtracts all signals anew and in another
+ * way, which changes every band a little, so there the limit is higher. */
 final class Band {
     /** Why a candidate gave no message. */
     enum Failure { SYNC, DECODE, TRY_AGAIN }
@@ -27,6 +28,9 @@ final class Band {
     private final List<Attempt> attempts = new ArrayList<>();
     private final int[] last = new int[SPEC_BINS + 1];                        // the last attempt near each frequency
     private int current, passes, low, high;
+
+    /** The limit of this stage, see REUSE_CHANGE. */
+    double reuse = REUSE_CHANGE;
 
     float[] re() { return res[current]; }
     float[] im() { return ims[current]; }
@@ -86,7 +90,7 @@ final class Band {
             if (a.freq != candidate.freq() || a.time != candidate.time() || !(a.failure == Failure.SYNC || !apriori && a.method == method)) continue;
             double moved = 0;                                 // amplitudes add up at worst
             for (int p = a.pass + 1; p < passes; p++) moved += Math.sqrt(change[p][to] - change[p][from]);
-            if (moved*moved <= REUSE_CHANGE*(energy[to] - energy[from])) return true;
+            if (moved*moved <= reuse*(energy[to] - energy[from])) return true;
         }
         return false;
     }

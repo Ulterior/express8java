@@ -19,21 +19,24 @@ final class Search {
         // for each bin of a task: the 7 sync tones of each array, all tones of the same symbols, and the match
         final float[][] sync = new float[COSTAS_ARRAYS][MATCH_TASK], all = new float[COSTAS_ARRAYS][MATCH_TASK];
         final float[] match = new float[MATCH_TASK];
+        final int[] tones = new int[SYNC_LAGS*COSTAS_ARRAYS*COSTAS_LEN], symbols = new int[SYNC_LAGS*COSTAS_ARRAYS*COSTAS_LEN];     // places of their rows, for each lag
     }
 
     private final Workers workers;
     private final Scratch[] scratch;
     // Spectra, one row after the other, and the sums of the 7 tones from each bin on. The row after the last stays 0, for
     // symbols that are not in the recording.
-    private final float[] spectra = new float[(SYNC_SPECTRA + 1)*SPEC_BINS], toneSums = new float[(SYNC_SPECTRA + 1)*SPEC_BINS];
+    private final float[] spectra = new float[(SYNC_SPECTRA + 1)*SPEC_BINS + LANES], toneSums = new float[(SYNC_SPECTRA + 1)*SPEC_BINS + LANES];
     private final float[][] sums = new float[BASE_TASKS][SPEC_BINS];
     // of each bin: the best match and its lag, within 10 steps of the nominal start and anywhere
-    private final float[] near = new float[SPEC_BINS + 1], far = new float[SPEC_BINS + 1];
-    private final int[] nearLag = new int[SPEC_BINS + 1], farLag = new int[SPEC_BINS + 1];
+    private final float[] near = new float[SPEC_BINS + 1 + LANES], far = new float[SPEC_BINS + 1 + LANES];
+    private final int[] nearLag = new int[SPEC_BINS + 1 + LANES], farLag = new int[SPEC_BINS + 1 + LANES];
     private int low, high;                                    // bins searched
 
     /** The noise level in dB of each bin, from the last call of run. Bin k is at k - 1. */
     final float[] noise = new float[SPEC_BINS];
+    /** The same by another way, see Baseline.fit. */
+    final float[] noiseInParts = new float[SPEC_BINS];
 
     Search(Workers workers) {
         this.workers = workers;
@@ -66,7 +69,8 @@ final class Search {
 
         for (int t = 1; t < BASE_TASKS; t++) for (int i = 0; i < SPEC_BINS; i++) sums[0][i] += sums[t][i];
         Arrays.fill(noise, 0);
-        Baseline.fit(sums[0], noise, low - 1, count);
+        Arrays.fill(noiseInParts, 0);
+        Baseline.fit(sums[0], noise, noiseInParts, low - 1, count);
         return candidates(threshold, qsoFreq);
     }
 
@@ -78,7 +82,8 @@ final class Search {
             Arrays.fill(my.x, SYMBOL_SAMPLES, SPEC_FFT, 0);
             Fft.powerSpectrum(my.x, spectra, row, high + TOP_TONE, SPEC_SCALE);
             float[] s = spectra;
-            for (int i = row + low - 1; i < row + high; i++) toneSums[i] = s[i] + s[i + 2] + s[i + 4] + s[i + 6] + s[i + 8] + s[i + 10] + s[i + 12];
+            if (Vectors.USED) Vectors.CODE.toneSums(s, toneSums, row + low - 1, row + high);
+            else for (int i = row + low - 1; i < row + high; i++) toneSums[i] = s[i] + s[i + 2] + s[i + 4] + s[i + 6] + s[i + 8] + s[i + 10] + s[i + 12];
         }
     }
 
@@ -94,8 +99,8 @@ final class Search {
     }
 
     /** The sum of 7 parts of s. */
-    private static void add7(float[] s, int[] at, float[] sum, int count) {
-        int a = at[0], b = at[1], c = at[2], d = at[3], e = at[4], f = at[5], g = at[6];
+    private static void add7(float[] s, int[] at, int first, float[] sum, int count) {
+        int a = at[first], b = at[first + 1], c = at[first + 2], d = at[first + 3], e = at[first + 4], f = at[first + 5], g = at[first + 6];
         for (int i = 0; i < count; i++) sum[i] = s[a + i] + s[b + i] + s[c + i] + s[d + i] + s[e + i] + s[f + i] + s[g + i];
     }
 
@@ -112,18 +117,26 @@ final class Search {
 
     /** The best match of up to 256 bins from first on. */
     private void match(int first, Scratch my) {
-        int count = Math.min(high + 1 - first, MATCH_TASK);
-        int[] tones = new int[COSTAS_LEN], symbols = new int[COSTAS_LEN];
-        float[] match = my.match;
-        for (int lag = -SYNC_LAG_MAX; lag <= SYNC_LAG_MAX; lag++) {
+        int count = Math.min(high + 1 - first, MATCH_TASK), arrays = COSTAS_ARRAYS*COSTAS_LEN;
+        int[] tones = my.tones, symbols = my.symbols;
+        for (int lag = -SYNC_LAG_MAX, i = 0; lag <= SYNC_LAG_MAX; lag++) {
             for (int a = 0; a < COSTAS_ARRAYS; a++) {
-                for (int n = 0; n < COSTAS_LEN; n++) {
+                for (int n = 0; n < COSTAS_LEN; n++, i++) {
                     int row = lag + SYNC_LAG_START + SYMBOL_STEPS*n - 1 + a*STEPS;
-                    symbols[n] = (row < 0 || row >= SYNC_SPECTRA ? SYNC_SPECTRA : row)*SPEC_BINS + first - 1;
-                    tones[n] = symbols[n] + 2*COSTAS[n];
+                    symbols[i] = (row < 0 || row >= SYNC_SPECTRA ? SYNC_SPECTRA : row)*SPEC_BINS + first - 1;
+                    tones[i] = symbols[i] + 2*COSTAS[n];
                 }
-                add7(spectra, tones, my.sync[a], count);
-                add7(toneSums, symbols, my.all[a], count);
+            }
+        }
+        if (Vectors.USED) {
+            Vectors.CODE.match(spectra, tones, toneSums, symbols, near, nearLag, far, farLag, first, count);
+            return;
+        }
+        float[] match = my.match;
+        for (int lag = -SYNC_LAG_MAX, places = 0; lag <= SYNC_LAG_MAX; lag++, places += arrays) {
+            for (int a = 0; a < COSTAS_ARRAYS; a++) {
+                add7(spectra, tones, places + a*COSTAS_LEN, my.sync[a], count);
+                add7(toneSums, symbols, places + a*COSTAS_LEN, my.all[a], count);
             }
             compare(my.sync, my.all, match, count);
             if (lag == -SYNC_LAG_MAX) begin(match, far, farLag, first, count, lag);

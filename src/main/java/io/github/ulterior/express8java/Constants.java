@@ -79,13 +79,24 @@ final class Constants {
     static final int FILTER_LEN = 4000;                     // length of the low-pass filter
     static final int SUB_BLOCK = 16;                        // its output is computed every 16th sample
     static final int SUB_BLOCKS = SIGNAL_SAMPLES/SUB_BLOCK;
-    static final int FILTER_LEN_LONG = 9600;                // the same in the last stage of extraDeep
+    static final int FILTER_LEN_LONG = 9600;                // the same in the second stage of extraDeep
+    static final float TOGETHER_NEAR = 50f;                 // Hz: stations closer than this overlap; their amplitudes are found together, ...
+    static final int TOGETHER_STEP = 64;                    //   ... at every 64th sample, ...
+    static final int TOGETHER_TASK = 64;                    //   ... this many points per task, ...
+    static final int TOGETHER_ROUNDS = 15;                  //   ... in this many rounds, ...
+    static final float TOGETHER_DAMP = 0.01f;               //   ... a little too small, in case two of them are hardly different
+    static final float TOGETHER_LEAST = 1e-4f;              // less of the filter's window than this is none
     static final int NO_START = Integer.MIN_VALUE;          // the refined start of a signal is not known
     static final int PHASE_BLOCK = 32;                      // samples per phase block
     static final int TRIALS = 3;                            // start times compared by the refinement
     static final int TRIAL_STEP = 90;                       // samples between them
-    static final int TRIAL_FFT = 45000;                     // half the real FFT that measures the rest ...
-    static final int TRIAL_FFT_FIX = 90000;                 //   ... and with the corrected refinement
+    static final int TRIAL_FFT = 45000;                     // half the real FFT that measures the rest
+    // the corrected refinement measures only the band of the signal, which a filter cuts out
+    static final int ZOOM = 15;                             // its output is needed at every 15th sample. It is a sum of as many ...
+    static final int ZOOM_ORDER = 3;                        //   ... this many times over
+    static final int ZOOM_ROW = 16;                         // a block of samples and one more, for whole vectors
+    static final int ZOOM_FFT = SLOT_SAMPLES/ZOOM;          // of that output
+    static final int ZOOM_GAINS = 480;                      // bins from the middle of the band to its ends, and some more
 
     // ==== 3  decoder settings ====================================================
 
@@ -99,7 +110,7 @@ final class Constants {
     static final int PASSES_FAST = 2;                       // passes per stage at depth 1 ...
     static final int PASSES_FULL = 3;                       //   ... and at depths 2 and 3
     static final int TRIED_TRACKER = 8;                     // added to the depth for failed candidates that were tried with the tracker
-    static final int MAX_PASSES = 12;                       // searches per recording
+    static final int MAX_PASSES = 18;                       // searches per recording
 
     // band searched, Hz
     static final int BAND_LOW = 200;
@@ -118,6 +129,7 @@ final class Constants {
     static final float SYNCMIN_DEEP = 1.3f;
     static final float SYNCMIN_TRACK = 1.3f;                // with the channel tracker
     static final int SYNC_LAG_MAX = 62;
+    static final int SYNC_LAGS = 2*SYNC_LAG_MAX + 1;
     static final int SYNC_LAG_NEAR = 10;
     static final int SYNC_LAG_START = 12;                   // lag 0 is a start 0.5 s into the slot
     static final float SYNC_PERCENTILE = 0.40f;             // the bin that stands for no signal
@@ -151,7 +163,9 @@ final class Constants {
     static final float SNR_RATIO_FLOOR = 0.001f;            //   ... the ratio counts as this
     static final float QUAL_SCALE = 60f;                    // quality = 1 - (errors + distance)/60
     static final double REUSE_CHANGE = 1e-8;                // a failed candidate is tried again if its band
-                                                            // changed by more than this share of its energy
+                                                            // changed by more than this share of its energy, ...
+    static final double REUSE_CHANGE_DEEP = 1e-4;           //   ... beyond depth 2 ...
+    static final double REUSE_CHANGE_LAST = 1e-2;           //   ... and in the last stage of extraDeep
 
     // noise baseline
     static final int BASE_SEGMENTS = 10;
@@ -218,7 +232,7 @@ final class Constants {
     static final float TRACK_WEAK_TONES = 6.4f;             // mean noise of the tones but the strongest, in units of one tone
     static final float TRACK_TONE_NOISE_MIN = 0.8f;         // least noise of one tone, relative to the mean
     // A signal that does not decode is tried again as if other stations were in the way: with some tones that are hit by them,
-    // then with other noise in each tone.
+    // then with other noise in each tone, then with both.
     static final float TRACK_HIT = 0.05f;                   // share of the tones that are hit ...
     static final float TRACK_HIT_NOISE = 5f;                //   ... and their noise, relative to the usual
     static final float TRACK_CALM = 0.7f;                   // the noise of a tone is the mean of this share of its powers, the weakest ...
@@ -231,8 +245,23 @@ final class Constants {
     // exact: this much, and this share of the evidence for a signal.
     static final int TRACK_CHECK_ERRORS = 24;
     static final float TRACK_CHECK_SLACK = 10f;
-    static final float TRACK_CHECK_SLACK_TEXT = 5f;         // the same for a free text or telemetry, but not with the tracker
     static final float TRACK_CHECK_SHARE = 0.01f;
+    // Some kinds of message are rare on the air, but random bits are often one: /R at a callsign, /P at both, R with a locator, the
+    // contest messages, a callsign of 11 characters. Free text and telemetry can be any bits. These are checked from fewer
+    // errors on, and have to be better than chance by this much.
+    static final int TRACK_CHECK_ERRORS_RARE = 16;
+    static final float TRACK_CHECK_LEAST_RARE = 5f;
+    static final float TRACK_CHECK_LEAST_TEXT = 0f;
+    // What the soft bits of the tracker have to promise, or the ordered-statistics decoding is left out: their information in
+    // bits, of which a message needs 91, less the fewest failed checks of belief propagation. The least with which a message was
+    // found in 861 busy slots is given behind.
+    static final float TRACK_LEAST_FIRST = -15f;            // in the first round: -8
+    static final float TRACK_LEAST_ROUNDS = 5f;             // in the first round, for more rounds: 11
+    static final float TRACK_LEAST_LAST = 8f;               // in the last round: 15
+    static final float TRACK_LEAST_OTHERS = 45f;            // in the first round, to try those of the decoder without the tracker, too
+    static final float OSD_LEAST_MORE = 12f;                // for more than the first set of sums from belief propagation
+    static final int INFORMATION_STEPS = 16;                // table of the information in a soft bit: steps for 1 ...
+    static final int INFORMATION_SIZE = 256;                //   ... and all of them
 
     // a-priori decoding: the types of known message
     static final int AP_CQ = 1;                             // CQ ??? ???
@@ -315,6 +344,10 @@ final class Constants {
     // message types: i3, and n3 when i3 is 0
     static final int N3_BIT = 71;                           // their place in the message
     static final int I3_BIT = 74;
+    static final int SUFFIX_1_BIT = 28;                     // in a standard message: /R or /P at the first callsign, ...
+    static final int SUFFIX_2_BIT = 57;                     //   ... at the second, ...
+    static final int ROGER_BIT = 58;                        //   ... R before what follows, ...
+    static final int GRID4_BIT = 59;                        //   ... and the locator or report
     static final int TYPE_BITS = 3;
     static final int I3_N3 = 0;
     static final int I3_STANDARD = 1;                       // with /R
@@ -341,6 +374,7 @@ final class Constants {
     static final int TOKEN_CQ_ABC = 1003;                   // CQ with 1 to 4 letters ...
     static final int TOKEN_CQ_ABC_LAST = 532443;
     static final int CALL58_BITS = 58;                      // a whole callsign
+    static final long CALL58_LONG = 6278211847988224L;      // 38^10: from here on it does not start with a blank
     static final int CALL_AREA_MIN = 2;                     // place of the digit of a standard callsign: 2nd ...
     static final int CALL_AREA_MAX = 3;                     //   ... or 3rd character
     static final int CALL_SUFFIX_MAX = 3;                   // letters after it
@@ -567,7 +601,7 @@ final class Constants {
     static final int EXIT_OUTPUT = 60;
     static final int EXIT_INPUT = 70;
     static final int EXIT_MESSAGE_COUNT = 255;
-    static final int MAX_RESULTS = 128;                     // messages printed by the decoder
+    static final int MAX_RESULTS = 200;                     // messages printed by the decoder
 
     // ==== 8  spectrogram =========================================================
 
@@ -644,7 +678,9 @@ final class Constants {
     static final int DEFAULT_THREADS = 4;
     static final String ENV_THREADS = "FT8_NTHREADS";
     static final int LANES = 8;                             // partial sums, see Sums
-    static final int EDGES = CHECK_BITS*LDPC_M;             // places in the tables of parity checks
+    static final int CHECK_PAD = 88;                        // LDPC_M rounded up to whole vectors
+    static final int BIT_PAD = 176;                         // the same for LDPC_N
+    static final int EDGES = CHECK_BITS*CHECK_PAD;          // places in the tables of parity checks
     static final int LEAD_IN = 27000;                       // zeros before the recording: a signal can start earlier
     static final int AUDIO_LENGTH = LEAD_IN + BAND_FFT;     //   ... or run past its end
     static final int REST_LENGTH = SLOT_SAMPLES + 2;        // samples of the rest that the refinement measures
@@ -678,6 +714,22 @@ final class Constants {
     static final float EXP_X4 = 1/24f;
     static final float EXP_X5 = 1/120f;
     static final float EXP_X6 = 1/720f;
+    // with vector instructions: e^x = 2^n e^f with f = x - n ln 2, where e^f = 1 + f + f^2/2 + EXP2_X3 f^3 + EXP2_X4 f^4
+    static final float EXP2_X3 = 1.66666667e-1f;
+    static final float EXP2_X4 = 4.31e-2f;                  // a little more than 1/24, for the terms left out
+    static final float ONE_OVER_LN2 = 1.44269504f;
+    static final float LN2_A = 0.693359375f;                // ln 2 in two parts, so that n LN2_A is exact
+    static final float LN2_B = -2.12194440e-4f;
+    static final float ROUNDER = 12582912f;                 // 1.5*2^23: adding it rounds to a whole number, and leaves that in the lowest bits
+    static final int FLOAT_EXP_SHIFT = 23;                  // the exponent in the bits of a float
+
+    // vector instructions, see Vectors
+    static final String VECTOR_MODULE = "jdk.incubator.vector";
+    static final String VECTOR_CLASS = "VectorMath";
+    static final String PROPERTY_VECTORS = "express8java.vectors";          // "false" switches them off
+    static final String PROPERTY_VM_INFO = "java.vm.info";
+    static final String VM_QUICK = "emulated-client";       // in it, if there is only the quick compiler
+    static final String VM_INTERPRETED = "interpreted";     //   ... or none
     static final float PERCENT = 0.01f;
 
     // tanh x = x (P1 + P3 x^2 + ... + P13 x^12)/(Q0 + Q2 x^2 + Q4 x^4 + Q6 x^6) for |x| <= TANH_LIMIT; beyond it tanh is 1 to

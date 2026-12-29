@@ -12,14 +12,19 @@ import io.github.ulterior.express8java.Ft8Decoder;
 import io.github.ulterior.express8java.Ft8Message;
 import io.github.ulterior.express8java.MessageJson;
 import io.github.ulterior.express8java.WavFile;
+import io.github.ulterior.kiwisdrskimmer.Log.Kind;
 import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -27,11 +32,15 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Collectors;
 
 /** Decodes FT8 live from a KiwiSDR receiver on the internet and prints the messages. The receiver is served on the main thread, see
  * KiwiSource; a second thread decodes the slots, and a third one waits for Enter. */
 final class KiwiSdrSkimmer {
     private static final DateTimeFormatter SAVE_NAME = utc(SAVE_FORM), TIME = utc(TIME_FORM), HEAD_TIME = utc(HEAD_TIME_FORM);
+
+    /** From the jar, null if it is not in one. */
+    private static final String VERSION = KiwiSdrSkimmer.class.getPackage().getImplementationVersion();
 
     private static DateTimeFormatter utc(String form) { return DateTimeFormatter.ofPattern(form, Locale.ROOT).withZone(ZoneOffset.UTC); }
 
@@ -41,6 +50,7 @@ final class KiwiSdrSkimmer {
     private final Options options;
     private final BlockingQueue<Slot> slots = new ArrayBlockingQueue<>(SLOTS_WAITING);
     private final Queue<Delay> delays = new ConcurrentLinkedQueue<>();
+    private final Queue<String> quiet = new ConcurrentLinkedQueue<>();       // receivers that brought no message for a while
     private final AtomicBoolean next = new AtomicBoolean();
     private volatile boolean interrupted, received, ending, finished;
 
@@ -54,10 +64,10 @@ final class KiwiSdrSkimmer {
         try {
             new KiwiSdrSkimmer(new Options(args)).run();
         } catch (IllegalArgumentException error) {
-            System.err.println(error.getMessage() + "\n\n" + Options.USAGE);
+            Log.say(error.getMessage() + "\n\n" + Options.USAGE);
             System.exit(EXIT_USAGE);
         } catch (IOException error) {
-            System.err.println(error.getMessage());
+            Log.say(error.getMessage());
             System.exit(EXIT_BAD_INPUT);
         }
     }
@@ -65,9 +75,11 @@ final class KiwiSdrSkimmer {
     private void run() throws InterruptedException {
         Thread main = Thread.currentThread();
         Runtime.getRuntime().addShutdownHook(new Thread(() -> onCtrlC(main)));
-        System.err.println("Enter: another receiver, Ctrl+C: stop");
+        Log.say("Enter: another receiver, Ctrl+C: stop");
         KiwiSource source = new KiwiSource(options.settings(), options.receivers, slot -> {
-            if (!slots.offer(slot)) System.err.println("decoding takes too long, a slot is left out; try a lower " + OPT_DEPTH);
+            if (slots.offer(slot)) return;
+            Log.say("decoding takes too long, a slot is left out; try a lower " + OPT_DEPTH);
+            Log.write(slot.start(), List.of(new Log.Line(Kind.SKIP, "receiver=" + slot.receiver() + " received=" + fixed(slot.coverage(), 2) + ", no time to decode it")));
         });
         Thread decoding = new Thread(this::decodeAll), keyboard = new Thread(this::waitForEnter);
         decoding.start();
@@ -78,11 +90,16 @@ final class KiwiSdrSkimmer {
         boolean working = true;
         while (!interrupted && (working = source.step())) {
             for (Delay late; (late = delays.poll()) != null;) source.setDelay(late.receiver, late.seconds);
-            if (next.getAndSet(false)) source.next();
+            for (String receiver; (receiver = quiet.poll()) != null;) source.leave(receiver);
+            if (!next.getAndSet(false)) continue;
+            Log.note(Kind.NOTE, "Enter was pressed");
+            source.next();
         }
         source.stop();
         received = true;
         decoding.join();
+        Log.note(Kind.NOTE, working ? "stopped" : "no receiver left, stopped");
+        Log.close();
         finished = true;
         if (!ending) System.exit(working ? EXIT_OK : EXIT_BAD_INPUT);
     }
@@ -109,18 +126,19 @@ final class KiwiSdrSkimmer {
     private void decodeAll() {
         Ft8Decoder decoder = new Ft8Decoder();
         DelayFinder finder = new DelayFinder();
+        QuietFinder quietFinder = new QuietFinder();
         DecodeOptions how = new DecodeOptions().depth(DecodeDepth.values()[options.depth - 1]).extraDeep(options.extraDeep);
         try {
             while (true) {
                 boolean last = received;
                 Slot slot = slots.poll(STEP_MS, TimeUnit.MILLISECONDS);
-                if (slot != null) decode(slot, decoder, how, finder);
+                if (slot != null) decode(slot, decoder, how, finder, quietFinder);
                 else if (last) return;
             }
         } catch (InterruptedException error) { /* nobody does that */ }
     }
 
-    private void decode(Slot slot, Ft8Decoder decoder, DecodeOptions how, DelayFinder finder) {
+    private void decode(Slot slot, Ft8Decoder decoder, DecodeOptions how, DelayFinder finder, QuietFinder quietFinder) {
         if (options.folder != null) save(slot);
         long begin = System.nanoTime();
         List<Ft8Message> messages = decoder.decode(slot.samples(), how);
@@ -132,19 +150,43 @@ final class KiwiSdrSkimmer {
         System.out.print(text);
         if (System.out.checkError()) interrupted = true;    // nobody reads it any more
         System.err.println(messages.size() + " message" + (messages.size() == 1 ? "" : "s") + ", decoded in " + fixed(seconds, 2) + " s");
+        Log.write(slot.start(), logLines(slot, messages, seconds));
+        if (quietFinder.add(slot.receiver(), messages.size())) quiet.add(slot.receiver());
         OptionalDouble found = finder.add(slot.receiver(), slot.delay(), messages.stream().map(m -> (double)m.timeOffset()).toList());
         if (found.isEmpty()) return;
         double delay = found.getAsDouble();
         if (!messages.isEmpty() && Math.abs(delay - slot.delay()) > SLIP_S) {
-            System.err.println("the audio arrives " + fixed(Math.abs(delay), 1) + " s " + (delay > 0 ? "late" : "early") + ", corrected from now on");
+            Log.say("the audio arrives " + fixed(Math.abs(delay), 1) + " s " + (delay > 0 ? "late" : "early") + ", corrected from now on");
         }
         delays.add(new Delay(slot.receiver(), delay));
     }
 
-    private String row(Slot slot, Ft8Message m) {
+    private Optional<String> countryOf(Ft8Message m) {
         Countries countries = options.countries;
-        String country = countries == null ? null : Countries.senderOf(m.text()).flatMap(countries::find).map(Country::name).orElse(null);
-        String text = country == null ? m.text() : String.format(ROW_COUNTRY_FORM, m.text(), country);
+        return countries == null ? Optional.empty() : Countries.senderOf(m.text()).flatMap(countries::find).map(Country::name);
+    }
+
+    /** The slot and its messages, for the file of --output. */
+    private List<Log.Line> logLines(Slot slot, List<Ft8Message> messages, double seconds) {
+        double energy = 0, ready = Duration.between(slot.start(), Instant.now()).toMillis()/(double)MS_PER_S - SLOT_SECONDS;
+        int peak = 0;
+        for (short v : slot.samples()) {
+            energy += (double)v*v;
+            peak = Math.max(peak, Math.abs((int)v));
+        }
+        List<Log.Line> lines = new ArrayList<>();
+        lines.add(new Log.Line(Kind.SLOT, "receiver=" + slot.receiver() + " level=" + fixed(slot.level(), 0) + " received=" + fixed(slot.coverage(), 2) + " delay=" + fixed(slot.delay(), 2)
+            + " rms=" + fixed(Math.sqrt(energy/(slot.coverage()*slot.samples().length)), 0) + " peak=" + peak + " messages=" + messages.size() + " decode_s=" + fixed(seconds, 2)
+            + " ready_s=" + fixed(ready, 1)));
+        for (Ft8Message m : messages) {
+            lines.add(new Log.Line(Kind.MSG, String.format(LOG_ROW_FORM, m.snr(), m.extraDeep() ? EXTRA_DEEP_MARK : " ", fixed(m.timeOffset(), 1), fixed(m.frequency(), 1),
+                fixed(m.sync(), 1), fixed(m.quality(), 2), m.text(), countryOf(m).map(name -> LOG_COUNTRY + name).orElse(""))));
+        }
+        return lines;
+    }
+
+    private String row(Slot slot, Ft8Message m) {
+        String text = countryOf(m).map(country -> String.format(ROW_COUNTRY_FORM, m.text(), country)).orElse(m.text());
         return String.format(ROW_FORM, TIME.format(slot.start()), m.snr(), m.extraDeep() ? EXTRA_DEEP_MARK : " ", fixed(m.timeOffset(), 1),
             fixed(m.frequency(), 0), text);
     }
@@ -159,7 +201,7 @@ final class KiwiSdrSkimmer {
         try {
             Files.write(file, new WavFile(Ft8Decoder.SAMPLE_RATE, slot.samples()).toBytes());
         } catch (IOException error) {
-            System.err.println("cannot write " + file);
+            Log.say("cannot write " + file);
         }
     }
 
@@ -167,14 +209,18 @@ final class KiwiSdrSkimmer {
 
     private static final class Options {
         static final String USAGE = """
-            usage: java -jar kiwi-sdr-skimmer.jar <frequency in kHz> [address] [options]
+            usage: kiwi-sdr-skimmer <band or frequency in kHz> [address] [options]
 
             Decodes FT8 live from a KiwiSDR receiver on the internet. Enter changes to another
             receiver of the list, Ctrl+C stops.
             Without an address it takes receivers from %s, in random order.
-            It also goes on to those when the given receiver fails.
+            It also goes on to those when the given receiver fails, or when a receiver brings no
+            message in %d slots.
 
-            example: java -jar kiwi-sdr-skimmer.jar %d
+            example: kiwi-sdr-skimmer %s
+
+              bands: %s,
+                     %s
 
               %s N        1, 2 or 3 (%d)
               %s     search longer for weak signals; what only this finds has a %s after the SNR
@@ -184,8 +230,12 @@ final class KiwiSdrSkimmer {
               %s NAME      name in the receiver's list of users (%s)
               %s PW    password for the given address
               %s HZ, %s HZ  centre and width of the passband (%d, %d)
-              %s FOLDER    also save every slot as a WAV file""".formatted(LIST_FILE, FREQ_EXAMPLE, OPT_DEPTH, DEPTH_DEEP, OPT_EXTRA_DEEP, EXTRA_DEEP_MARK,
-                OPT_JSON, OPT_CTY, OPT_JSON, OPT_LIST, OPT_USER, USER_DEFAULT, OPT_PASSWORD, OPT_CENTRE, OPT_WIDTH, CENTRE_DEFAULT, WIDTH_DEFAULT, OPT_SAVE);
+              %s FOLDER    also save every slot as a WAV file
+              %s FILE    also write everything to this file: messages with details, receivers, errors""".formatted(LIST_FILE, QUIET_SLOTS, BAND_EXAMPLE,
+                bandList(BANDS.subList(0, BANDS.size()/2)), bandList(BANDS.subList(BANDS.size()/2, BANDS.size())), OPT_DEPTH, DEPTH_DEEP, OPT_EXTRA_DEEP, EXTRA_DEEP_MARK,
+                OPT_JSON, OPT_CTY, OPT_JSON, OPT_LIST, OPT_USER, USER_DEFAULT, OPT_PASSWORD, OPT_CENTRE, OPT_WIDTH, CENTRE_DEFAULT, WIDTH_DEFAULT, OPT_SAVE, OPT_OUTPUT);
+
+        private static String bandList(List<Band> bands) { return bands.stream().map(band -> band.name() + " " + band.khz()).collect(Collectors.joining(", ")); }
 
         double freq;
         int depth = DEPTH_DEEP;
@@ -199,9 +249,10 @@ final class KiwiSdrSkimmer {
 
         /** An IllegalArgumentException says what is wrong with the command line, an IOException which file cannot be read. */
         Options(String[] args) throws IOException {
-            String listFile = null, countryFile = null;
+            String listFile = null, countryFile = null, logFile = null;
             for (int i = 0; i < args.length; i++) {
                 String arg = args[i], value = i + 1 < args.length ? args[i + 1] : "";
+                Optional<Band> band = BANDS.stream().filter(b -> b.name().equalsIgnoreCase(arg)).findFirst();
                 boolean isWhole = value.matches(WHOLE_FORM), isText = !value.isEmpty(), used = false;
                 if (arg.equals(OPT_EXTRA_DEEP)) extraDeep = true;
                 else if (arg.equals(OPT_JSON)) json = true;
@@ -216,26 +267,41 @@ final class KiwiSdrSkimmer {
                     else if (arg.equals(OPT_USER) && isText) user = value;
                     else if (arg.equals(OPT_PASSWORD) && isText) password = value;
                     else if (arg.equals(OPT_SAVE) && isText) folder = Path.of(value);
+                    else if (arg.equals(OPT_OUTPUT) && isText) logFile = value;
                     else throw new IllegalArgumentException("cannot use \"" + arg + "\"");
                 } else if (freq == 0) {
-                    if (!arg.matches(FREQ_FORM)) throw new IllegalArgumentException("the frequency has to come first, not \"" + arg + "\"");
-                    freq = Double.parseDouble(arg);
-                } else if (address == null && !arg.isEmpty() && !arg.matches(FREQ_FORM)) address = arg;
+                    if (band.isEmpty() && !arg.matches(FREQ_FORM)) throw new IllegalArgumentException("the band or frequency has to come first, not \"" + arg + "\"");
+                    freq = band.isPresent() ? band.get().khz() : Double.parseDouble(arg);
+                } else if (address == null && !arg.isEmpty() && !arg.matches(FREQ_FORM) && band.isEmpty()) address = arg;
                 else throw new IllegalArgumentException("cannot use \"" + arg + "\"");
                 if (used) i++;
             }
             check();
+            if (logFile != null) openLog(logFile);
             Path list = listFile != null ? Path.of(listFile) : beside(LIST_FILE);
             if (listFile != null || Files.isRegularFile(list)) receivers = readList(list);
             if (countryFile != null) countries = readCountries(countryFile);
             if (given == null && receivers.isEmpty()) throw new IllegalArgumentException("no address, and no list of receivers (" + LIST_FILE + ")");
+            Log.note(Kind.START, "kiwi-sdr-skimmer " + VERSION + " for " + System.getProperty("os.name") + " " + System.getProperty("os.arch") + ", Java " + Runtime.version()
+                + (Ft8Decoder.usesVectors() ? "" : " without vector instructions") + ", " + fixed(freq, 3) + " kHz, passband " + (centre - width/2) + " to " + (centre + width/2) + " Hz, depth " + depth
+                + (extraDeep ? " " + OPT_EXTRA_DEEP : "") + ", " + Runtime.getRuntime().availableProcessors() + " processors, " + (given == null ? "no address" : "address " + given.label())
+                + ", " + receivers.size() + " receivers in the list" + (folder == null ? "" : ", slots saved in " + folder));
+            Log.note(Kind.START, "msg: SNR in dB (" + EXTRA_DEEP_MARK + " only extra deep found it), time offset in s, Hz, sync, quality, message | country");
+        }
+
+        private static void openLog(String file) throws IOException {
+            try {
+                Log.open(Path.of(file));
+            } catch (IOException error) {
+                throw new IOException("cannot write " + file, error);
+            }
         }
 
         KiwiSettings settings() { return new KiwiSettings(given, freq, centre, width, user, password); }
 
         private void check() {
             String wrong = null;
-            if (freq == 0) wrong = "the frequency is missing";
+            if (freq == 0) wrong = "the band or frequency is missing";
             else if (depth < DEPTH_FAST || depth > DEPTH_DEEP) wrong = "the depth is 1, 2 or 3";
             else if (extraDeep && depth == DEPTH_FAST) wrong = OPT_EXTRA_DEEP + " needs depth 2 or 3";
             else if (freq < FREQ_MIN || freq > FREQ_MAX) wrong = "the frequency is in kHz, " + FREQ_MIN + " to " + FREQ_MAX + ", for example " + FREQ_EXAMPLE;
@@ -276,7 +342,7 @@ final class KiwiSdrSkimmer {
             }
             List<Receiver> found = lines.stream().flatMap(line -> Receiver.parse(line).stream()).toList();
             int skipped = lines.size() - found.size();
-            if (skipped > 0) System.err.println(file + ": " + skipped + " line" + (skipped == 1 ? "" : "s") + " skipped, not an address");
+            if (skipped > 0) Log.say(file + ": " + skipped + " line" + (skipped == 1 ? "" : "s") + " skipped, not an address");
             return found;
         }
     }

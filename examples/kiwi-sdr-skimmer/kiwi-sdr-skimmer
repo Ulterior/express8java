@@ -1,0 +1,6 @@
+#!/bin/sh
+# Starts kiwi-sdr-skimmer.jar with vector instructions, which make the decoder faster.
+folder=$(dirname "$0")
+jar="$folder/kiwi-sdr-skimmer.jar"
+[ -f "$jar" ] || jar="$folder/build/libs/kiwi-sdr-skimmer.jar"
+exec java --add-modules jdk.incubator.vector -jar "$jar" "$@"

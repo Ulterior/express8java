@@ -18,17 +18,64 @@ final class LdpcDecoder {
      *
      * @param soft soft bits, positive for 1
      * @param known 1 for each bit that is certain, else 0
-     * @param tries what the ordered-statistics decoding tries: OSD_NONE, OSD_ON_BITS, or this many sums of belief propagation
-     * @param learnt gets the soft bits of round BP_LEARNT, or null */
-    boolean decode(float[] soft, byte[] known, int tries, float[] learnt) {
+     * @param tries what the ordered-statistics decoding tries: OSD_NONE, OSD_ON_BITS, or this many sums of belief propagation */
+    boolean decode(float[] soft, byte[] known, int tries) { return decode(soft, known, tries, null, Float.NEGATIVE_INFINITY, 0); }
+
+    /** What the last soft bits promised if no codeword was found and there was a limit, else infinite. */
+    float promise;
+    /** The same, but also if a codeword was found and is no message. */
+    float hope;
+
+    /** The information in a soft bit, in bits, by its size: 1 if it is certain, 0 if it may be anything. */
+    private static final float[] INFORMATION = new float[INFORMATION_SIZE + 1];
+    static {
+        for (int i = 0; i <= INFORMATION_SIZE; i++) {
+            double wrong = 1/(1 + Math.exp(i/(double)INFORMATION_STEPS));
+            INFORMATION[i] = (float)(1 + (wrong*Math.log(wrong) + (1 - wrong)*Math.log(1 - wrong))/LN2);
+        }
+    }
+
+    private static float information(float[] soft) {
+        float sum = 0;
+        for (int i = 0; i < LDPC_N; i++) {
+            float at = Math.abs(soft[i])*INFORMATION_STEPS;
+            if (at >= INFORMATION_SIZE) {
+                sum += 1;
+                continue;
+            }
+            int k = (int)at;
+            sum += INFORMATION[k] + (at - k)*(INFORMATION[k + 1] - INFORMATION[k]);
+        }
+        return sum;
+    }
+
+    /** The same for the soft bits of the channel tracker. The ordered-statistics decoding takes most of the time, and is left out if
+     * they promise too little. All but the first of its attempts need still more.
+     *
+     * @param learnt gets the soft bits of round BP_LEARNT, or null
+     * @param least what they have to promise
+     * @param failed leave out this many attempts, which have failed on the same soft bits before */
+    boolean decode(float[] soft, byte[] known, int tries, float[] learnt, float least, int failed) {
         errors = 0;
         distance = 0;
+        promise = Float.POSITIVE_INFINITY;
+        hope = TRACK_LEAST_ROUNDS;
         if (beliefPropagation(soft, known, tries, learnt)) {
             for (int i = 0; i < LDPC_N; i++) if (word[i] != 0 ? soft[i] < 0 : soft[i] > 0) errors++;
         } else {
+            float value = Float.POSITIVE_INFINITY;
+            if (tries != OSD_NONE && least > Float.NEGATIVE_INFINITY) hope = value = information(soft) - fewest;
+            if (value < least) {
+                promise = value;
+                return false;
+            }
             if (tries == OSD_ON_BITS) errors = orderedStatistics(soft, known);
-            for (int t = 0; t < tries && errors <= 0; t++) errors = orderedStatistics(kept[t], known);
-            if (errors <= 0) return false;
+            int attempts = value < OSD_LEAST_MORE ? Math.min(tries, 1) : tries;
+            for (int t = failed; t < attempts && errors <= 0; t++) errors = orderedStatistics(kept[t], known);
+            if (errors <= 0) {
+                promise = value;
+                return false;
+            }
         }
         int ones = 0;
         for (int i = 0; i < LDPC_N; i++) {
@@ -42,8 +89,10 @@ final class LdpcDecoder {
 
     // Soft bits after this round, with one more that is always 0, and their sums over the rounds. The messages between bits
     // and checks are numbered like Tables.CHECK_BIT.
-    private final float[] z = new float[LDPC_N + 1], sum = new float[LDPC_N], toBit = new float[EDGES], toCheck = new float[EDGES];
-    private final float[] right = new float[EDGES], left = new float[LDPC_M];
+    private final float[] z = new float[BIT_PAD], sum = new float[LDPC_N], toBit = new float[EDGES + 1], toCheck = new float[EDGES];
+    private final float[] right = new float[EDGES], left = new float[CHECK_PAD], padded = new float[BIT_PAD], x = new float[EDGES];
+    /** The fewest checks that failed in a round. */
+    private int fewest;
     /** The sums after the first rounds. */
     private final float[][] kept = new float[OSD_MAX_TRIES][LDPC_N];
 
@@ -71,33 +120,44 @@ final class LdpcDecoder {
         return Math.copySign(y + y, x);
     }
 
-    /** product[at + i] = a[at + LDPC_M + i] b[at + LDPC_M + i] */
+    /** product[at + i] = a[at + CHECK_PAD + i] b[at + CHECK_PAD + i] */
     private static void multiplyNext(float[] a, float[] b, float[] product, int at) {
-        for (int i = at; i < at + LDPC_M; i++) product[i] = a[i + LDPC_M]*b[i + LDPC_M];
+        for (int i = at; i < at + CHECK_PAD; i++) product[i] = a[i + CHECK_PAD]*b[i + CHECK_PAD];
+    }
+
+    /** toCheck = the soft bits of each check. Returns how many checks fail. */
+    private static int failedChecks(float[] z, float[] toCheck) {
+        final int[] checkBit = Tables.CHECK_BIT;
+        for (int e = 0; e < EDGES; e++) toCheck[e] = z[checkBit[e]];
+        int failed = 0;
+        for (int m = 0; m < LDPC_M; m++) {
+            int parity = 0;                                   // the sign bit: is an odd number of bits above 0?
+            for (int e = m; e < EDGES; e += CHECK_PAD) parity ^= Float.floatToRawIntBits(0 - toCheck[e]);
+            failed += parity >>> Integer.SIZE - 1;
+        }
+        return failed;
     }
 
     /** Returns whether a valid codeword was found. Keeps the sums of the soft bits of the first rounds. */
     private boolean beliefPropagation(float[] soft, byte[] known, int keep, float[] learnt) {
-        final int[] checkBit = Tables.CHECK_BIT, edge = Tables.BIT_EDGE;
+        final int[] edge = Tables.BIT_EDGE;
         boolean anyKnown = false;
         for (byte k : known) anyKnown |= k != 0;
         Arrays.fill(sum, 0);
         Arrays.fill(toBit, 0);
+        System.arraycopy(soft, 0, padded, 0, LDPC_N);
         int stalled = 0, before = 0;
+        fewest = LDPC_M;
         for (int round = 0; ; round++) {
-            for (int i = 0; i < LDPC_N; i++) z[i] = soft[i] + toBit[edge[i]] + toBit[edge[LDPC_N + i]] + toBit[edge[2*LDPC_N + i]];
+            if (Vectors.USED) Vectors.CODE.sumBits(padded, toBit, z);
+            else for (int i = 0; i < LDPC_N; i++) z[i] = soft[i] + toBit[edge[i]] + toBit[edge[BIT_PAD + i]] + toBit[edge[2*BIT_PAD + i]];
             if (anyKnown) for (int i = 0; i < LDPC_N; i++) if (known[i] != 0) z[i] = soft[i];
             for (int i = 0; i < LDPC_N; i++) sum[i] += z[i];
             if (round > 0 && round <= keep) System.arraycopy(sum, 0, kept[round - 1], 0, LDPC_N);
             if (learnt != null && round == BP_LEARNT) System.arraycopy(z, 0, learnt, 0, LDPC_N);
 
-            for (int e = 0; e < EDGES; e++) toCheck[e] = z[checkBit[e]];
-            int unsatisfied = 0;
-            for (int m = 0; m < LDPC_M; m++) {
-                int parity = 0;                               // the sign bit: is an odd number of bits above 0?
-                for (int e = m; e < EDGES; e += LDPC_M) parity ^= Float.floatToRawIntBits(0 - toCheck[e]);
-                unsatisfied += parity >>> Integer.SIZE - 1;
-            }
+            int unsatisfied = Vectors.USED ? Vectors.CODE.failedChecks(z, toCheck) : failedChecks(z, toCheck);
+            fewest = Math.min(fewest, unsatisfied);
             if (unsatisfied == 0) {
                 for (int i = 0; i < LDPC_N; i++) word[i] = z[i] > 0 ? (byte)1 : (byte)0;
                 if (LdpcCode.isValid(word)) return true;
@@ -109,13 +169,17 @@ final class LdpcDecoder {
             before = unsatisfied;
             if (round == BP_MAX_ITER) return false;
 
+            if (Vectors.USED) {
+                Vectors.CODE.messages(toCheck, toBit, x, right);
+                continue;
+            }
             tanh(toCheck, toBit);
             for (int e : Tables.CHECK_MISSING) toCheck[e] = 1;
-            Arrays.fill(right, EDGES - LDPC_M, EDGES, 1);
-            for (int at = EDGES - 2*LDPC_M; at >= 0; at -= LDPC_M) multiplyNext(right, toCheck, right, at);
+            Arrays.fill(right, EDGES - CHECK_PAD, EDGES, 1);
+            for (int at = EDGES - 2*CHECK_PAD; at >= 0; at -= CHECK_PAD) multiplyNext(right, toCheck, right, at);
             Arrays.fill(left, 1);
-            for (int at = 0; at < EDGES; at += LDPC_M) {      // the product over the other bits of the check
-                for (int m = 0; m < LDPC_M; m++) {
+            for (int at = 0; at < EDGES; at += CHECK_PAD) {   // the product over the other bits of the check
+                for (int m = 0; m < CHECK_PAD; m++) {
                     toBit[at + m] = twiceAtanh(-(left[m]*right[at + m]));
                     left[m] *= toCheck[at + m];
                 }
@@ -130,6 +194,7 @@ final class LdpcDecoder {
     // found by hashing the 14-bit parity patterns of all pairs. The pairs are added as the outer bit advances, so each triple
     // turns up once. The result is the codeword with the smallest weighted distance.
 
+    private static final int PARTS = (LDPC_K + Integer.SIZE - 1)/Integer.SIZE;
     private static final int PAIRS = LDPC_K*(LDPC_K - 1)/2, HASH = (1 << OSD_HASH_BITS) - 1;
     private static final long TEST = (1L << OSD_TEST_BITS) - 1, PARITY_OF_1 = -1L << LDPC_K - Long.SIZE;
 
@@ -167,53 +232,61 @@ final class LdpcDecoder {
         }
     }
 
+    /** The matrix by columns: bits 32 k ... of column c are part[k*BIT_PAD + c]. */
+    private final int[] part = new int[PARTS*BIT_PAD], has = new int[BIT_PAD], mask = new int[PARTS];
+
     /** Fills g with the generator matrix, its columns in the given order, and reduces it to systematic form. The pivot of a
-     * row is searched up to 20 columns past the information bits. Returns whether every row has one. */
+     * row is searched up to 20 columns past the information bits. Returns whether every row has one.
+     *
+     * <p>Until the end the matrix is kept by columns. To add the pivot row to the others then means to add one mask to all columns that
+     * have its bit. */
     private boolean reduce() {
-        for (int c = 0; c < CODE_WORDS; c++) {
+        for (int c = 0; c < LDPC_N; c++) {
+            long low = LdpcCode.LOW[order[c]];
+            part[c] = (int)low;
+            part[BIT_PAD + c] = (int)(low >>> Integer.SIZE);
+            part[2*BIT_PAD + c] = (int)LdpcCode.HIGH[order[c]];
+        }
+        boolean regular = true;
+        for (int id = 0; id < LDPC_K; id++) {
+            int shift = id%Integer.SIZE, own = id/Integer.SIZE*BIT_PAD, pivot = id;
+            while (pivot < LDPC_K + OSD_PIVOT_EXTRA && (part[own + pivot] >>> shift & 1) == 0) pivot++;
+            if (pivot == LDPC_K + OSD_PIVOT_EXTRA) {
+                regular = false;
+                continue;
+            }
+            for (int k = 0; k < PARTS; k++) {
+                int at = k*BIT_PAD, t = part[at + id];
+                part[at + id] = part[at + pivot];
+                part[at + pivot] = t;
+                mask[k] = part[at + id];
+            }
+            int t = order[id]; order[id] = order[pivot]; order[pivot] = t;
+            mask[id/Integer.SIZE] ^= 1 << shift;
+            if ((mask[0] | mask[1] | mask[2]) == 0) continue; // an information bit: nothing to add
+            int first = regular ? id/LANES*LANES : 0;         // the columns before have a single 1
+            if (Vectors.USED) Vectors.CODE.addPivot(part, own, shift, mask[0], mask[1], mask[2], first);
+            else {
+                System.arraycopy(part, own, has, 0, BIT_PAD);
+                for (int k = 0; k < PARTS; k++) if (mask[k] != 0) addPivot(part, k*BIT_PAD, has, shift, mask[k], first);
+            }
+        }
+        for (int c = 0; c < CODE_WORDS; c++) {                // and now by rows
             for (int b = 0; b < Long.SIZE; b++) {
                 int at = c*Long.SIZE + b;
-                lowBits[b] = at < LDPC_N ? LdpcCode.LOW[order[at]] : 0;
-                highBits[b] = at < LDPC_N ? LdpcCode.HIGH[order[at]] : 0;
+                lowBits[b] = at < LDPC_N ? Integer.toUnsignedLong(part[at]) | (long)part[BIT_PAD + at] << Integer.SIZE : 0;
+                highBits[b] = at < LDPC_N ? Integer.toUnsignedLong(part[2*BIT_PAD + at]) : 0;
             }
             transpose(lowBits);
             transpose(highBits);
             System.arraycopy(lowBits, 0, g[c], 0, Long.SIZE);
             System.arraycopy(highBits, 0, g[c], Long.SIZE, LDPC_K - Long.SIZE);
         }
-        boolean regular = true;
-        for (int id = 0; id < LDPC_K; id++) {
-            int shift = id & CODE_WORD_MASK, column = -1;
-            long[] gw = g[id >> CODE_WORD_SHIFT];
-            long rest = gw[id] >>> shift;
-            if (rest != 0) column = id + Long.numberOfTrailingZeros(rest);
-            else if (id < Long.SIZE && g1[id] != 0) column = Long.SIZE + Long.numberOfTrailingZeros(g1[id]);
-            if (column < 0 || column > LDPC_K + OSD_PIVOT_EXTRA - 1) {
-                regular = false;
-                continue;
-            }
-            if (column != id) {
-                swapColumns(gw, shift, g[column >> CODE_WORD_SHIFT], column & CODE_WORD_MASK);
-                int t = order[id]; order[id] = order[column]; order[column] = t;
-            }
-            long p0 = g0[id], p1 = g1[id], p2 = g2[id];
-            for (int r = 0; r < LDPC_K; r++) {
-                long mask = -(gw[r] >>> shift & 1);
-                g0[r] ^= p0 & mask;
-                g1[r] ^= p1 & mask;
-                g2[r] ^= p2 & mask;
-            }
-            g0[id] = p0; g1[id] = p1; g2[id] = p2;            // the pivot row itself stays
-        }
         return regular;
     }
 
-    private static void swapColumns(long[] a, int bitA, long[] b, int bitB) {
-        for (int r = 0; r < LDPC_K; r++) {
-            long differ = (a[r] >>> bitA ^ b[r] >>> bitB) & 1;
-            a[r] ^= differ << bitA;
-            b[r] ^= differ << bitB;
-        }
+    private static void addPivot(int[] part, int at, int[] has, int shift, int mask, int first) {
+        for (int c = first; c < BIT_PAD; c++) part[at + c] ^= -(has[c] >>> shift & 1) & mask;
     }
 
     /** The first 64 parity bits of a codeword, the first one lowest. */

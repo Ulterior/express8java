@@ -13,10 +13,10 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-// One jar with everything in it: java -jar kiwi-sdr-skimmer.jar 14074
+// One jar with everything in it. The scripts kiwi-sdr-skimmer and kiwi-sdr-skimmer.bat start it with vector instructions.
 tasks.named('jar') {
     dependsOn configurations.runtimeClasspath
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    manifest { attributes 'Main-Class': 'io.github.ulterior.kiwisdrskimmer.KiwiSdrSkimmer' }
+    manifest { attributes 'Main-Class': 'io.github.ulterior.kiwisdrskimmer.KiwiSdrSkimmer', 'Implementation-Version': rootProject.version }
     from({ configurations.runtimeClasspath.collect { zipTree(it) } }) { exclude 'module-info.class', 'META-INF/MANIFEST.MF', 'META-INF/maven/**' }
 }

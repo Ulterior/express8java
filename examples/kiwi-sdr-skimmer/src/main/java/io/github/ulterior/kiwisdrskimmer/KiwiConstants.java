@@ -3,9 +3,14 @@ package io.github.ulterior.kiwisdrskimmer;
 
 import static io.github.ulterior.express8java.Ft8Decoder.SLOT_SAMPLES;
 
+import java.util.List;
+
 /** All constants of this program. */
 final class KiwiConstants {
     private KiwiConstants() { }
+
+    /** A band, and a frequency in kHz. */
+    record Band(String name, int khz) { }
 
     // ==== command line ===========================================================
 
@@ -23,9 +28,14 @@ final class KiwiConstants {
     static final String OPT_CENTRE = "--cf";
     static final String OPT_WIDTH = "--bw";
     static final String OPT_SAVE = "--save";
+    static final String OPT_OUTPUT = "--output";
+    /** The usual FT8 frequencies of the bands a KiwiSDR receives, in kHz. */
+    static final List<Band> BANDS = List.of(new Band("160m", 1840), new Band("80m", 3573), new Band("60m", 5357), new Band("40m", 7074), new Band("30m", 10136),
+        new Band("20m", 14074), new Band("17m", 18100), new Band("15m", 21074), new Band("12m", 24915), new Band("10m", 28074));
+    static final String BAND_EXAMPLE = "20m";
     static final String FREQ_FORM = "[0-9]+\\.?[0-9]*|\\.[0-9]+";
     static final String WHOLE_FORM = "[-+]?[0-9]{1,9}";
-    static final int FREQ_EXAMPLE = 14074;                  // kHz, FT8 on 20 m
+    static final int FREQ_EXAMPLE = 14074;
     static final int FREQ_MIN = 100;
     static final int FREQ_MAX = 32000;
     static final int DEPTH_FAST = 1;
@@ -50,6 +60,10 @@ final class KiwiConstants {
     static final String HEAD_TIME_FORM = "HH:mm:ss";
     static final String ROW_FORM = "%s %4d%s%5s %5s ~  %s"; // as in WSJT-X: time, SNR, time offset, frequency and message
     static final String ROW_COUNTRY_FORM = "%-22s  %s";     // the message with the country
+    static final String LOG_TIME_FORM = "yyyy-MM-dd HH:mm:ss";               // in the file of --output
+    static final String LOG_FORM = "%s  %-5s  %s";          // a line of it: time, kind, text
+    static final String LOG_ROW_FORM = "%4d%s %5s %6s %5s %5s  %s%s";        // a message in it: SNR, time offset, frequency, sync, quality, text, country
+    static final String LOG_COUNTRY = " | ";                // before the country
     static final String EXTRA_DEEP_MARK = "*";              // after the SNR of a message that only --extra-deep finds
     static final String JSON_FORM = "{\"time\": \"%s\", \"receiver\": \"%s\", \"level_dbm\": %s, \"received\": %s, \"dial_khz\": %s, \"rf_khz\": %s, %s";
 
@@ -75,6 +89,8 @@ final class KiwiConstants {
     static final double NS_TO_S = 1e-9;
     static final double HZ_PER_KHZ = 1000;
     static final int MAX_REDIRECTS = 6;
+
+    static final int QUIET_SLOTS = 5;                       // after so many slots without a message it goes on to another receiver
 
     // timing of the audio, see KiwiSource
     static final int RATE_SPREAD = 100;                     // samples/s; other rates than 12000 are not supported

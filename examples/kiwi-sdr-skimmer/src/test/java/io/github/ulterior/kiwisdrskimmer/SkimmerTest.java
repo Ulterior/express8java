@@ -7,9 +7,11 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.OptionalDouble;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -36,6 +38,31 @@ class SkimmerTest {
         List<String> labels = lines.stream().map(line -> Receiver.parse(line).orElseThrow().label()).distinct().toList();
         assertEquals(lines.size(), labels.size());
         for (String label : labels) assertNotNull(URI.create("ws://" + label + "/1/SND").getHost(), label);
+    }
+
+    @Test
+    void bands() {
+        assertTrue(KiwiConstants.BANDS.contains(new KiwiConstants.Band("20m", 14074)));
+        assertTrue(KiwiConstants.BANDS.contains(new KiwiConstants.Band("17m", 18100)));
+        for (KiwiConstants.Band band : KiwiConstants.BANDS) assertTrue(band.khz() >= KiwiConstants.FREQ_MIN && band.khz() <= KiwiConstants.FREQ_MAX);
+    }
+
+    @Test
+    void quietReceivers() {
+        QuietFinder finder = new QuietFinder();
+        for (int messages : new int[] {0, 0, 0, 0, 1, 0, 0}) assertFalse(finder.add("a", messages));
+        // counted for each receiver by itself, and again from the start
+        for (boolean quiet : new boolean[] {false, false, false, false, true, false}) assertEquals(quiet, finder.add("b", 0));
+    }
+
+    @Test
+    void logFile(@TempDir Path folder) throws IOException {
+        Path file = folder.resolve("log.txt");
+        Log.open(file);
+        Log.write(Instant.parse("2026-12-28T06:33:00Z"), List.of(new Log.Line(Log.Kind.SLOT, "receiver=a"), new Log.Line(Log.Kind.MSG, "CQ LY1H KO24")));
+        Log.close();
+        Log.note(Log.Kind.NOTE, "after it was closed");
+        assertEquals("\n2026-12-28 06:33:00  slot   receiver=a\n2026-12-28 06:33:00  msg    CQ LY1H KO24\n", Files.readString(file));
     }
 
     @Test

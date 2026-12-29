@@ -10,12 +10,14 @@ final class Baseline {
     private Baseline() { }
 
     /** Fits a smooth curve to the lowest tenth of the values in each of 10 parts of a spectrum: count values from
-     * power[at] on, which are changed to dB. level[at ...] gets the curve in dB. */
-    static void fit(float[] power, float[] level, int at, int count) {
+     * power[at] on, which are changed to dB. level[at ...] gets the curve in dB. It cannot follow the edges of a receiver's filter,
+     * where it is much too high or too low, so parts[at ...] gets another one: the mean of these values in the middle of each part,
+     * and straight lines between. */
+    static void fit(float[] power, float[] level, float[] parts, int at, int count) {
         for (int i = at; i < at + count; i++) power[i] = DB_PER_BEL*(float)Math.log10(power[i]);
         int length = count/BASE_SEGMENTS, middle = count/2, points = 0;
         int[] order = new int[count];
-        double[] x = new double[BASE_POINTS], y = new double[BASE_POINTS];
+        double[] x = new double[BASE_POINTS], y = new double[BASE_POINTS], means = new double[BASE_SEGMENTS];
         for (int n = 0; n < BASE_SEGMENTS; n++) {
             int part = at + n*length;
             float limit = 0;
@@ -24,14 +26,25 @@ final class Baseline {
                 int rank = Sums.round(length*PERCENT*BASE_PERCENTILE);
                 limit = power[part + order[Math.min(Math.max(rank, 1), length) - 1]];
             }
-            for (int i = 0; i < length && points < BASE_POINTS; i++) {
+            double sum = 0;
+            int quiet = 0;
+            for (int i = 0; i < length; i++) {
                 if (!(power[part + i] <= limit)) continue;
+                sum += power[part + i];
+                quiet++;
+                if (points == BASE_POINTS) continue;
                 x[points] = n*length + i - middle;
                 y[points++] = power[part + i];
             }
+            means[n] = quiet > 0 ? sum/quiet : limit;
         }
         double[] curve = fitCurve(Arrays.copyOf(x, points), Arrays.copyOf(y, points), -middle, count);
         for (int i = 0; i < count; i++) level[at + i] = (float)(curve[i] + BASE_RAISE_DB);
+        for (int i = 0; i < count; i++) {
+            double place = length > 0 ? Math.min(Math.max((double)i/length - 0.5, 0), BASE_SEGMENTS - 1) : 0;
+            int n = Math.min((int)place, BASE_SEGMENTS - 2);
+            parts[at + i] = (float)(means[n] + (place - n)*(means[n + 1] - means[n]) + BASE_RAISE_DB);
+        }
     }
 
     /** The smooth curve of 5 terms that lies closest to the points (least squares), at first, first + 1, ...

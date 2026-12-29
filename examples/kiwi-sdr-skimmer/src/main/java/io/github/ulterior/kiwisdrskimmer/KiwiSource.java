@@ -87,7 +87,7 @@ final class KiwiSource {
         Instant time = Instant.now();
         return time.getEpochSecond() + time.getNano()*NS_TO_S;
     }
-    private static void say(String text) { System.err.println(text); }
+    private static void say(String text) { Log.say(text); }
 
     // ---- slots -----------------------------------------------------------------------------
 
@@ -95,9 +95,13 @@ final class KiwiSource {
         if (slotNo < 0) return;
         closedNo = slotNo;
         slotNo = -1;
-        if (placed < COVER_MIN) return;
         double coverage = Math.min((double)placed/SLOT_SAMPLES, 1), level = levels > 0 ? levelSum/levels : 0;
-        onSlot.accept(new Slot(Instant.ofEpochSecond(closedNo*SLOT_SECONDS), coverage, level, delay, now.label(), slot));
+        Instant start = Instant.ofEpochSecond(closedNo*SLOT_SECONDS);
+        if (placed < COVER_MIN) {
+            Log.write(start, List.of(new Log.Line(Log.Kind.SKIP, "receiver=" + now.label() + " received=" + fixed(coverage, 2) + ", too little")));
+            return;
+        }
+        onSlot.accept(new Slot(start, coverage, level, delay, now.label(), slot));
         slot = new short[SLOT_SAMPLES];
     }
 
@@ -475,6 +479,13 @@ final class KiwiSource {
             if (!now.isSame(before)) break;
         }
         retryAfter(0);
+    }
+
+    /** This receiver brought no message for a while: goes on to another one, if it is still the one in use and there is a list. */
+    void leave(String receiver) {
+        if (list.isEmpty() || !receiver.equals(now.label())) return;
+        say(receiver + ": no message in " + QUIET_SLOTS + " slots, going on to another receiver");
+        next();
     }
 
     void stop() {
