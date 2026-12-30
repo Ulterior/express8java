@@ -18,8 +18,9 @@ final class DelayFinder {
      *
      * @param label of the receiver
      * @param delay what was already corrected in this slot
-     * @param offsets of the messages */
-    OptionalDouble add(String label, double delay, List<Double> offsets) {
+     * @param offsets of the messages, without the expected ones: those are looked for where the station was before, so they tell nothing new
+     * @param expected number of these */
+    OptionalDouble add(String label, double delay, List<Double> offsets, int expected) {
         if (!label.equals(receiver)) {
             receiver = label;
             empty = 0;
@@ -27,7 +28,7 @@ final class DelayFinder {
         }
         for (double offset : offsets) late.add(delay + offset);
         while (late.size() > DELAY_KEEP) late.remove();
-        empty = offsets.isEmpty() ? empty + 1 : 0;
+        empty = offsets.isEmpty() && expected == 0 ? empty + 1 : 0;
         if (late.size() < DELAY_MESSAGES) {
             if (empty < DELAY_EMPTY) return OptionalDouble.empty();
             empty = 0;

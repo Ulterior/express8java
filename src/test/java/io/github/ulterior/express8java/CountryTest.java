@@ -18,7 +18,7 @@ class CountryTest {
     void sender(String message, String sender) { assertEquals(sender, Countries.senderOf(message).orElse(null)); }
 
     @ParameterizedTest
-    @CsvSource({"LY1H/P,Lithuania", "KH6/LY1H,Hawaii", "LY1H/QRP,Lithuania", "UA9ABC,Asiatic Russia", "IT9ABC,Sicily", "KG4AA,Guantanamo Bay",
+    @CsvSource({"LY1H/P,Lithuania", "KH6/LY1H,Hawaii", "LY1H/QRP,Lithuania", "W1MA/1MA,United States", "UA9ABC,Asiatic Russia", "IT9ABC,Sicily", "KG4AA,Guantanamo Bay",
         "KG4ABC,United States", "4U1UN,United Nations HQ", "LY1H/MM,", "Q1ABC,"})
     void country(String callsign, String country) throws IOException {
         assertEquals(country, Countries.read(Path.of("cty.dat")).find(callsign).map(Country::name).orElse(null));

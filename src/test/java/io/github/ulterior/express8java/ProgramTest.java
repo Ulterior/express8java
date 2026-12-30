@@ -107,15 +107,15 @@ class ProgramTest {
             String[] row = plain.get(i + 1).split(", ");
             String start = "{\"file\": \"%s\", \"index\": %s, \"message\": \"%s\", \"snr\": %s, \"dt\": %s, \"freq\": %s, \"sync\": %s, \"quality\": %s, "
                 .formatted(row[0], row[1], row[2], row[4].replace("*", ""), row[5], row[6], row[3], row[8]);
-            assertEquals(start + "\"extra_deep\": " + row[4].endsWith("*") + "}", json.get(i));
+            assertEquals(start + "\"extra_deep\": " + row[4].endsWith("*") + ", \"expected\": false}", json.get(i));
         }
-        assertTrue(full.get(1).endsWith("\"extra_deep\": false, \"caller\": {\"callsign\": \"G0FHM\", \"country\": \"England\", \"prefix\": \"G\", "
+        assertTrue(full.get(1).endsWith("\"extra_deep\": false, \"expected\": false, \"caller\": {\"callsign\": \"G0FHM\", \"country\": \"England\", \"prefix\": \"G\", "
             + "\"continent\": \"EU\", \"cq_zone\": 14, \"itu_zone\": 27, \"latitude\": 52.77, \"longitude\": -1.47, \"utc_offset\": 0, \"wae_only\": false}}"));
         assertEquals(1, decode(recording, "--cty.dat=" + at("missing.dat")).code);
         Files.write(folder.resolve("silent.wav"), new WavFile(12000, new short[180000]).toBytes());
         assertEquals("", decode(at("silent.wav"), "2", "--json").text());
-        assertEquals("{\"message\": \"a\\\"b\\\\c\\u0001\", \"snr\": -3, \"dt\": -0.0, \"freq\": 0.5, \"sync\": 0.0, \"quality\": 0.12, \"extra_deep\": true}",
-            MessageJson.create(new Ft8Message("a\"b\\c\1", -3, -0.01f, 0.5f, 0, 0.125f, 0, true)));
+        assertEquals("{\"message\": \"a\\\"b\\\\c\\u0001\", \"snr\": -3, \"dt\": -0.0, \"freq\": 0.5, \"sync\": 0.0, \"quality\": 0.12, \"extra_deep\": true, \"expected\": false}",
+            MessageJson.create(new Ft8Message("a\"b\\c\1", -3, -0.01f, 0.5f, 0, 0.125f, 0, true, false)));
     }
 
     @Test

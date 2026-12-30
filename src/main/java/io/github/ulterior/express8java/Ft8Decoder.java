@@ -21,6 +21,7 @@ import java.util.Set;
  * a longer filter for the subtraction, which leaves more of the stations that are almost on top of another one. Depth DEEP has one
  * with its own methods, after those. Before the last stage of extraDeep the amplitudes of all stations that overlap are found
  * together, and the tracker looks once more. These stages only add messages, so nothing that depth NORMAL decodes can be lost.
+ * With a memory it looks at last for messages that are expected from the slots before.
  *
  * <p>The methods that came last (single tones that are hit and different noise in each tone at once; and the noise level that also
  * follows the edges of a receiver's filter) find more, but if their signals were subtracted at once, the older stages would see
@@ -53,6 +54,7 @@ public final class Ft8Decoder {
 
     private final Workers workers;
     private final CandidateDecoder[] decoders;                // one for each thread
+    private final ExpectedFinder[] finders;
     private final Band band = new Band();
     private final Search search;
     private final Subtractor subtractor;
@@ -89,6 +91,8 @@ public final class Ft8Decoder {
         workers = new Workers(threads);
         decoders = new CandidateDecoder[threads];
         Arrays.setAll(decoders, w -> new CandidateDecoder());
+        finders = new ExpectedFinder[threads];
+        Arrays.setAll(finders, w -> new ExpectedFinder(decoders[w]));
         search = new Search(workers);
         subtractor = new Subtractor(workers);
         this.callsigns = Objects.requireNonNull(callsigns);
@@ -193,7 +197,26 @@ public final class Ft8Decoder {
             if (depth == DecodeDepth.DEEP || options.refineFix() && !extraDeep) oneMoreStage(apriori, Stage.BEYOND);
             if (extraDeep) lastStage(apriori);
         }
-        return merged();
+        List<Ft8Message> all = merged();
+        if (options.memory() != null) all.addAll(expected(options.memory(), options.slot()));
+        return List.copyOf(all);
+    }
+
+    /** The messages that are expected from the slots before and are in what is left of the recording. */
+    private List<Ft8Message> expected(Memory memory, long slot) {
+        List<Memory.Place> places = memory.placesFor(slot, signals);
+        // for the spectrum and the noise
+        if (!places.isEmpty() && search.run(audio, LEAD_IN, band, low, high, SYNCMIN_NORMAL, qsoFrequency) == null) places = List.of();
+        List<Memory.Place> all = places;
+        Memory.Find[] finds = new Memory.Find[all.size()];
+        workers.run(finds.length, (i, worker) -> finds[i] = finders[worker].find(band, all.get(i), memory.expect(slot, all.get(i).last().text())));
+        List<Ft8Message> found = new ArrayList<>();
+        for (Memory.Find find : memory.keep(slot, signals, all, finds)) {
+            String text = Objects.requireNonNullElse(MessageText.unpack(find.text().bits, callsigns, true, myCall, hisCall), "");
+            float snr = CandidateDecoder.snrOfPower(find.power(), powerOf(search.noise, find.freq()));
+            found.add(new Ft8Message(text, Sums.round(Math.max(snr, SNR_MIN)), find.time() - NOMINAL_START, find.freq(), find.clear(), find.match(), 0, false, true));
+        }
+        return found;
     }
 
     /** A callsign that was &lt;...&gt; at first can be known later in the slot, so a message can be there twice, with the same bits but
@@ -212,11 +235,11 @@ public final class Ft8Decoder {
                 merged.add(messages.get(i));
             }
         }
-        return List.copyOf(merged);
+        return merged;
     }
 
     private static Ft8Message withText(Ft8Message m, String text) {
-        return new Ft8Message(text, m.snr(), m.timeOffset(), m.frequency(), m.sync(), m.quality(), m.aprioriType(), m.extraDeep());
+        return new Ft8Message(text, m.snr(), m.timeOffset(), m.frequency(), m.sync(), m.quality(), m.aprioriType(), m.extraDeep(), false);
     }
 
     /** Has the end of a signal arrived by the middle stage? */
@@ -285,7 +308,7 @@ public final class Ft8Decoder {
             Result[] results = new Result[candidates.size()];
             workers.run(results.length, (i, worker) -> {
                 Candidate candidate = candidates.get(i);
-                float printed = powerOf(search.noise, candidate), least = lower ? Math.min(printed, powerOf(search.noiseInParts, candidate)) : printed;
+                float printed = powerOf(search.noise, candidate.freq()), least = lower ? Math.min(printed, powerOf(search.noiseInParts, candidate.freq())) : printed;
                 boolean again = track && level == DEPTH_DEEP && band.wouldFail(candidate, TRIED_TRACKER + DEPTH_NORMAL, !apriori.isEmpty());
                 Signal signal = decoders[worker].decode(candidate, new CandidateDecoder.Noise(printed, least), again, context);
                 results[i] = new Result(signal, decoders[worker].failure);
@@ -301,8 +324,8 @@ public final class Ft8Decoder {
         }
     }
 
-    private static float powerOf(float[] noise, Candidate candidate) {
-        return (float)Math.pow(DB_PER_BEL, BEL_PER_DB*(noise[(int)Math.floor(candidate.freq()/SPEC_DF + 0.5f) - 1] - BASE_REF_DB));
+    private static float powerOf(float[] noise, float freq) {
+        return (float)Math.pow(DB_PER_BEL, BEL_PER_DB*(noise[(int)Math.floor(freq/SPEC_DF + 0.5f) - 1] - BASE_REF_DB));
     }
 
     /** The number of a message that is known already, or -1. compareBits: beyond depth 2 a &lt;...&gt; may read differently, so compare
@@ -334,6 +357,6 @@ public final class Ft8Decoder {
         starts[signals.size()] = NO_START;
         signals.add(signal);
         messages.add(new Ft8Message(text, Sums.round(signal.snr()), signal.time() - NOMINAL_START, signal.freq(), signal.sync(),
-            1 - (signal.errors() + signal.distance())/QUAL_SCALE, signal.ap(), byExtraDeep));
+            1 - (signal.errors() + signal.distance())/QUAL_SCALE, signal.ap(), byExtraDeep, false));
     }
 }

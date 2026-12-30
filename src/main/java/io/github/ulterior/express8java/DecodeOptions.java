@@ -15,6 +15,8 @@ public final class DecodeOptions {
     private String myCall = "";
     private String hisCall = "";
     private QsoState qsoState = QsoState.CALLING;
+    private Memory memory;
+    private long slot;
 
     /** The standard settings. */
     public DecodeOptions() { }
@@ -146,6 +148,26 @@ public final class DecodeOptions {
      * @return this object */
     public DecodeOptions qsoState(QsoState value) {
         qsoState = value;
+        return this;
+    }
+
+    /** For slots that follow each other: also look for messages that are expected from what was heard in the slots before.
+     *
+     * @return the setting, or null for not doing that */
+    public Memory memory() { return memory; }
+    /** The number of the slot, for the memory.
+     *
+     * @return the setting */
+    public long slot() { return slot; }
+    /** For slots that follow each other: also look for messages that are expected from what was heard in the slots before. The slots have to be
+     * decoded one after the other.
+     *
+     * @param value the memory, the same for all slots, or null for not doing that
+     * @param slotNumber the number of this slot, for example its UTC time in seconds divided by 15. The next one has the next number.
+     * @return this object */
+    public DecodeOptions memory(Memory value, long slotNumber) {
+        memory = value;
+        slot = slotNumber;
         return this;
     }
 }

@@ -65,6 +65,7 @@ final class KiwiConstants {
     static final String LOG_ROW_FORM = "%4d%s %5s %6s %5s %5s  %s%s";        // a message in it: SNR, time offset, frequency, sync, quality, text, country
     static final String LOG_COUNTRY = " | ";                // before the country
     static final String EXTRA_DEEP_MARK = "*";              // after the SNR of a message that only --extra-deep finds
+    static final String EXPECTED_MARK = "+";                // after the SNR of a message that was only found because it was expected
     static final String JSON_FORM = "{\"time\": \"%s\", \"receiver\": \"%s\", \"level_dbm\": %s, \"received\": %s, \"dial_khz\": %s, \"rf_khz\": %s, %s";
 
     // ==== times ==================================================================

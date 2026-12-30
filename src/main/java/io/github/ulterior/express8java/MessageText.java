@@ -94,7 +94,8 @@ final class MessageText {
         int n3 = new BitReader(bits, N3_BIT).get(TYPE_BITS);
         return i3(bits) == I3_N3 && (n3 == N3_FREE_TEXT || n3 == N3_TELEMETRY);
     }
-    private static long number(byte[] bits, int from, int count) {
+    /** The number in these bits. */
+    static long number(byte[] bits, int from, int count) {
         long n = 0;
         for (int i = from; i < from + count; i++) n = 2*n + bits[i];
         return n;
@@ -528,7 +529,7 @@ final class MessageText {
             int n = r.get(CALL_BITS);
             boolean hasAffix = r.getFlag();
             String call = i == 0 && isHashOf(myCall, n - TOKENS, HASH22) ? "<" + myCall + ">" : unpackCall(n, calls);
-            if (call == null) return null;
+            if (call == null || i > 0 && n < TOKENS) return null; // CQ, DE or QRZ where the sender should be
             if (i == 0 && call.startsWith(WORD_CQ_MOD)) call = WORD_CQ_SP + call.substring(WORD_CQ_MOD.length());
             if (!isHashed(call) && !call.equals(WORD_DE) && !call.equals(WORD_CQ) && !call.startsWith(WORD_CQ_SP)) {
                 if (hasAffix) call += affix;
@@ -556,7 +557,9 @@ final class MessageText {
 
     private static String unpackRtty(BitReader r, Callsigns calls) {
         boolean thanks = r.getFlag();
-        String a = unpackCall(r.get(CALL_BITS), calls), b = unpackCall(r.get(CALL_BITS), calls);
+        String a = unpackCall(r.get(CALL_BITS), calls);
+        int sender = r.get(CALL_BITS);
+        String b = sender < TOKENS ? null : unpackCall(sender, calls);
         boolean roger = r.getFlag();
         int report = RTTY_REPORT_BASE + RTTY_REPORT_STEP*r.get(RTTY_REPORT_BITS), n = r.get(RTTY_EXCH_BITS), state = n - RTTY_STATE_BASE - 1;
         if (a == null || b == null) return null;

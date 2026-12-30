@@ -5,7 +5,7 @@ plugins {
 }
 
 group = 'io.github.ulterior'
-version = '1.6.0'
+version = '1.7.0'
 description = 'FT8 decoder and encoder in Java'
 
 repositories {
@@ -62,7 +62,10 @@ def vectorTest = tasks.register('vectorTest', Test) {
     group = 'verification'
     testClassesDirs = sourceSets.test.output.classesDirs
     classpath = sourceSets.test.runtimeClasspath + sourceSets.vector.output
-    filter { includeTestsMatching '*DecoderTest' }
+    filter {
+        includeTestsMatching '*DecoderTest'
+        includeTestsMatching '*MemoryTest'
+    }
     jvmArgs '--add-modules', vectorModule
 }
 tasks.named('check') { dependsOn vectorTest }
@@ -104,7 +107,7 @@ distributions {
     }
 }
 
-// One jar with everything in it: java -jar express8java-1.6.0-all.jar decode slot.wav
+// One jar with everything in it: java -jar express8java-1.7.0-all.jar decode slot.wav
 def allJar = tasks.register('allJar', Jar) {
     description = 'Makes one jar with the programs and the library they need.'
     group = 'build'

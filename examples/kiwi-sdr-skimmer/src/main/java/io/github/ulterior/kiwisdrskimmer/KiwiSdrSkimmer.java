@@ -10,6 +10,7 @@ import io.github.ulterior.express8java.DecodeDepth;
 import io.github.ulterior.express8java.DecodeOptions;
 import io.github.ulterior.express8java.Ft8Decoder;
 import io.github.ulterior.express8java.Ft8Message;
+import io.github.ulterior.express8java.Memory;
 import io.github.ulterior.express8java.MessageJson;
 import io.github.ulterior.express8java.WavFile;
 import io.github.ulterior.kiwisdrskimmer.Log.Kind;
@@ -35,7 +36,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 /** Decodes FT8 live from a KiwiSDR receiver on the internet and prints the messages. The receiver is served on the main thread, see
- * KiwiSource; a second thread decodes the slots, and a third one waits for Enter. */
+ * KiwiSource; a second thread decodes the slots, and a third one waits for Enter. With --extra-deep the decoding also uses a memory of the last
+ * slots, for messages that are expected. */
 final class KiwiSdrSkimmer {
     private static final DateTimeFormatter SAVE_NAME = utc(SAVE_FORM), TIME = utc(TIME_FORM), HEAD_TIME = utc(HEAD_TIME_FORM);
 
@@ -53,6 +55,8 @@ final class KiwiSdrSkimmer {
     private final Queue<String> quiet = new ConcurrentLinkedQueue<>();       // receivers that brought no message for a while
     private final AtomicBoolean next = new AtomicBoolean();
     private volatile boolean interrupted, received, ending, finished;
+    private final Memory memory = new Memory();             // what this receiver has heard, with the delay that is corrected now
+    private Slot before;                                    // the last one that was decoded
 
     private KiwiSdrSkimmer(Options options) { this.options = options; }
 
@@ -140,6 +144,11 @@ final class KiwiSdrSkimmer {
 
     private void decode(Slot slot, Ft8Decoder decoder, DecodeOptions how, DelayFinder finder, QuietFinder quietFinder) {
         if (options.folder != null) save(slot);
+        if (options.extraDeep) {                            // the memory is for one receiver, and for times that stay the same
+            if (before == null || !before.receiver().equals(slot.receiver()) || Math.abs(before.delay() - slot.delay()) > DELAY_STEP/2) memory.clear();
+            how.memory(memory, slot.start().getEpochSecond()/SLOT_SECONDS);
+            before = slot;
+        }
         long begin = System.nanoTime();
         List<Ft8Message> messages = decoder.decode(slot.samples(), how);
         double seconds = (System.nanoTime() - begin)*NS_TO_S;
@@ -152,7 +161,8 @@ final class KiwiSdrSkimmer {
         System.err.println(messages.size() + " message" + (messages.size() == 1 ? "" : "s") + ", decoded in " + fixed(seconds, 2) + " s");
         Log.write(slot.start(), logLines(slot, messages, seconds));
         if (quietFinder.add(slot.receiver(), messages.size())) quiet.add(slot.receiver());
-        OptionalDouble found = finder.add(slot.receiver(), slot.delay(), messages.stream().map(m -> (double)m.timeOffset()).toList());
+        OptionalDouble found = finder.add(slot.receiver(), slot.delay(),
+            messages.stream().filter(m -> !m.expected()).map(m -> (double)m.timeOffset()).toList(), (int)messages.stream().filter(Ft8Message::expected).count());
         if (found.isEmpty()) return;
         double delay = found.getAsDouble();
         if (!messages.isEmpty() && Math.abs(delay - slot.delay()) > SLIP_S) {
@@ -165,6 +175,9 @@ final class KiwiSdrSkimmer {
         Countries countries = options.countries;
         return countries == null ? Optional.empty() : Countries.senderOf(m.text()).flatMap(countries::find).map(Country::name);
     }
+
+    /** After the SNR: how was this message found? */
+    private static String markOf(Ft8Message m) { return m.expected() ? EXPECTED_MARK : m.extraDeep() ? EXTRA_DEEP_MARK : " "; }
 
     /** The slot and its messages, for the file of --output. */
     private List<Log.Line> logLines(Slot slot, List<Ft8Message> messages, double seconds) {
@@ -179,7 +192,7 @@ final class KiwiSdrSkimmer {
             + " rms=" + fixed(Math.sqrt(energy/(slot.coverage()*slot.samples().length)), 0) + " peak=" + peak + " messages=" + messages.size() + " decode_s=" + fixed(seconds, 2)
             + " ready_s=" + fixed(ready, 1)));
         for (Ft8Message m : messages) {
-            lines.add(new Log.Line(Kind.MSG, String.format(LOG_ROW_FORM, m.snr(), m.extraDeep() ? EXTRA_DEEP_MARK : " ", fixed(m.timeOffset(), 1), fixed(m.frequency(), 1),
+            lines.add(new Log.Line(Kind.MSG, String.format(LOG_ROW_FORM, m.snr(), markOf(m), fixed(m.timeOffset(), 1), fixed(m.frequency(), 1),
                 fixed(m.sync(), 1), fixed(m.quality(), 2), m.text(), countryOf(m).map(name -> LOG_COUNTRY + name).orElse(""))));
         }
         return lines;
@@ -187,7 +200,7 @@ final class KiwiSdrSkimmer {
 
     private String row(Slot slot, Ft8Message m) {
         String text = countryOf(m).map(country -> String.format(ROW_COUNTRY_FORM, m.text(), country)).orElse(m.text());
-        return String.format(ROW_FORM, TIME.format(slot.start()), m.snr(), m.extraDeep() ? EXTRA_DEEP_MARK : " ", fixed(m.timeOffset(), 1),
+        return String.format(ROW_FORM, TIME.format(slot.start()), m.snr(), markOf(m), fixed(m.timeOffset(), 1),
             fixed(m.frequency(), 0), text);
     }
 
@@ -223,7 +236,8 @@ final class KiwiSdrSkimmer {
                      %s
 
               %s N        1, 2 or 3 (%d)
-              %s     search longer for weak signals; what only this finds has a %s after the SNR
+              %s     search longer for weak signals; what only this finds has a %s after the SNR.
+                                 Also look for messages that are expected from the last slots; those have a %s
               %s           print each message as a JSON object
               %s[=FILE] add the country of the caller; with %s also its zones and position
               %s FILE      another list of receivers, one address per line
@@ -232,7 +246,7 @@ final class KiwiSdrSkimmer {
               %s HZ, %s HZ  centre and width of the passband (%d, %d)
               %s FOLDER    also save every slot as a WAV file
               %s FILE    also write everything to this file: messages with details, receivers, errors""".formatted(LIST_FILE, QUIET_SLOTS, BAND_EXAMPLE,
-                bandList(BANDS.subList(0, BANDS.size()/2)), bandList(BANDS.subList(BANDS.size()/2, BANDS.size())), OPT_DEPTH, DEPTH_DEEP, OPT_EXTRA_DEEP, EXTRA_DEEP_MARK,
+                bandList(BANDS.subList(0, BANDS.size()/2)), bandList(BANDS.subList(BANDS.size()/2, BANDS.size())), OPT_DEPTH, DEPTH_DEEP, OPT_EXTRA_DEEP, EXTRA_DEEP_MARK, EXPECTED_MARK,
                 OPT_JSON, OPT_CTY, OPT_JSON, OPT_LIST, OPT_USER, USER_DEFAULT, OPT_PASSWORD, OPT_CENTRE, OPT_WIDTH, CENTRE_DEFAULT, WIDTH_DEFAULT, OPT_SAVE, OPT_OUTPUT);
 
         private static String bandList(List<Band> bands) { return bands.stream().map(band -> band.name() + " " + band.khz()).collect(Collectors.joining(", ")); }
@@ -286,7 +300,7 @@ final class KiwiSdrSkimmer {
                 + (Ft8Decoder.usesVectors() ? "" : " without vector instructions") + ", " + fixed(freq, 3) + " kHz, passband " + (centre - width/2) + " to " + (centre + width/2) + " Hz, depth " + depth
                 + (extraDeep ? " " + OPT_EXTRA_DEEP : "") + ", " + Runtime.getRuntime().availableProcessors() + " processors, " + (given == null ? "no address" : "address " + given.label())
                 + ", " + receivers.size() + " receivers in the list" + (folder == null ? "" : ", slots saved in " + folder));
-            Log.note(Kind.START, "msg: SNR in dB (" + EXTRA_DEEP_MARK + " only extra deep found it), time offset in s, Hz, sync, quality, message | country");
+            Log.note(Kind.START, "msg: SNR in dB (" + EXTRA_DEEP_MARK + " only extra deep found it, " + EXPECTED_MARK + " only because it was expected), time offset in s, Hz, sync, quality, message | country");
         }
 
         private static void openLog(String file) throws IOException {

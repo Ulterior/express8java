@@ -282,6 +282,36 @@ final class Constants {
     static final int AP_CALL_BITS = 29;                     // a callsign and its /R or /P
     static final String AP_DUMMY_CALL = "KA1ABC";           // stands for an unknown second callsign
 
+    // Expected messages, see Memory.java: what the stations of the last slots have sent, or would send next, is compared with what is
+    // left of the audio
+    static final int MEMORY_SLOTS = 8;                      // slots back
+    static final int MEMORY_ANSWERS = 3;                    //   ... and for messages that ask for an answer
+    static final int MEMORY_STATIONS = 600;                 // looked for in a slot
+    static final int MEMORY_PARTNERS = 4;                   // whom a station has called, its last ones
+    static final int MEMORY_TEXTS = 2048;                   // expected of a station
+    static final float MEMORY_NEAR = 10f;                   // Hz: a station heard at two places further apart than this sends two signals
+    static final int MEMORY_DF = 4;                         // it is looked for around its last place, this many steps each way in frequency ...
+    static final int MEMORY_DT = 4;                         //   ... and in time ...
+    static final float MEMORY_HZ = 0.5f;                    //   ... of 0.5 Hz and 5 ms, ...
+    static final int MEMORY_COARSE = 2;                     //   ... first only at every second one
+    static final int MEMORY_GROUPS = 4;                     // the amplitudes of 1, 2, 4 and 8 symbols are added before they are squared
+    static final float MEMORY_CAP = 12f;                    // the most that one group can count, in units of the noise
+    static final int MEMORY_CHANCE = 64;                    // random messages that show what chance reaches ...
+    static final int MEMORY_CHANCE_COARSE = 16;             //   ... and in the first look
+    static final int MEMORY_SEED = 12345;
+    static final int RANDOM_FACTOR = 1103515245;
+    static final int RANDOM_STEP = 12345;
+    static final double MEMORY_SPREAD_MIN = 1e-3;
+    static final int MEMORY_REPORT_MIN = -26;               // dB: reports that are expected
+    static final int MEMORY_REPORT_MAX = 24;
+    // What a message has to reach, in standard deviations of the random ones: all of it, and its second half alone, which has nothing
+    // but parity and checksum, so that it is different for each text of a station. More for a report, as there are 51 of them
+    static final double MEMORY_LEAST = 6;
+    static final double MEMORY_LEAST_HALF = 4;
+    static final double MEMORY_LEAST_REPORT = 7;
+    static final double MEMORY_LEAST_REPORT_HALF = 5.5;
+    static final double MEMORY_LEAST_COARSE = 2.5;          // in the first look
+
     static final int MAX_DECODES = 200;                     // messages kept per recording
 
     // ==== 4  text and callsigns ==================================================
@@ -326,6 +356,7 @@ final class Constants {
     static final String WORD_QRZ = "QRZ";
     static final String WORD_RRR = "RRR";
     static final String WORD_RR73 = "RR73";
+    static final String WORD_RR73_EXAMPLE = "K1ABC W9XYZ RR73"; // a message with it
     static final String WORD_73 = "73";
     static final String WORD_R = "R";
     static final String WORD_R_SP = "R ";

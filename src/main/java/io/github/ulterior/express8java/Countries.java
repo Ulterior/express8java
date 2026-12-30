@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -76,10 +77,15 @@ public final class Countries {
     public Optional<Country> find(String callsign) {
         if (callsign.length() > CTY_CALL_MAX || NOWHERE.matcher(callsign).matches()) return Optional.empty();
         Entry entry = entries.get(CTY_WHOLE + callsign);
-        String part = countryPart(callsign);
-        if (part.startsWith(CTY_GUANTANAMO) && !GUANTANAMO.matcher(part).matches()) part = CTY_GUANTANAMO_OTHERS;
-        for (int length = part.length(); entry == null && length > 0; length--) entry = entries.get(part.substring(0, length));
+        for (String part : countryParts(callsign)) if (entry == null) entry = byPrefix(part);
         return Optional.ofNullable(entry).map(Countries::withMarks);
+    }
+
+    private Entry byPrefix(String part) {
+        String call = part.startsWith(CTY_GUANTANAMO) && !GUANTANAMO.matcher(part).matches() ? CTY_GUANTANAMO_OTHERS : part;
+        Entry entry = null;
+        for (int length = call.length(); entry == null && length > 0; length--) entry = entries.get(call.substring(0, length));
+        return entry;
     }
 
     private static double marked(String marks, char mark, double usual) {
@@ -97,12 +103,14 @@ public final class Countries {
             0 - marked(marks, '/', 0 - c.longitude()), 0 - marked(marks, '~', 0 - c.utcOffset()), c.waeOnly());
     }
 
-    /** The part of a callsign that tells the country: LY1H/P -&gt; LY1H, KH6/LY1H -&gt; KH6 */
-    private static String countryPart(String callsign) {
+    /** The parts of a callsign that can tell the country, the likely one first: LY1H/P -&gt; LY1H, KH6/LY1H -&gt; KH6 LY1H. The second one is
+     * for the case that the first is no prefix after all, as in W1MA/1MA. */
+    private static List<String> countryParts(String callsign) {
         int slash = callsign.indexOf('/');
-        if (slash < 0) return callsign;
+        if (slash < 0) return List.of(callsign);
         String left = callsign.substring(0, slash), right = callsign.substring(slash + 1);
-        return right.length() >= left.length() || NO_PREFIX.matcher(right).matches() ? left : right;
+        if (NO_PREFIX.matcher(right).matches()) return List.of(left);
+        return right.length() >= left.length() ? List.of(left, right) : List.of(right, left);
     }
 
     private static boolean isCallsign(String word) { return CALLSIGN.matcher(word).matches(); }

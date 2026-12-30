@@ -240,7 +240,7 @@ final class CandidateDecoder {
 
     /** Cuts the band freq - 1.5 ... freq + 8.5 tones out of the spectrum of the recording, moves freq to zero and transforms
      * back: 2812 samples, 200 per second. */
-    private void downsample(Band band, float freq) {
+    void downsample(Band band, float freq) {
         int zero = binOf(freq), last = binOf(freq + BAND_ABOVE*BAUD), first = binOf(freq - BAND_BELOW*BAUD);
         int count = last - first + 1, below = zero - first;                   // the first ones are negative frequencies
         float[] bandR = band.re(), bandI = band.im();
@@ -344,6 +344,36 @@ final class CandidateDecoder {
             power[o + t] = toneR[t]*toneR[t] + toneI[t]*toneI[t];
             ampR[o + t] = toneR[GRAY_MAP[t]];
             ampI[o + t] = toneI[GRAY_MAP[t]];
+        }
+    }
+
+    /** For ExpectedFinder, after downsample: mean power of a tone in the band. */
+    float noiseOfTone() {
+        double sum = 0;
+        for (int i = 0; i < DOWN_SAMPLES; i++) sum += re[i]*re[i] + im[i]*im[i];
+        return (float)(sum/DOWN_SAMPLES*DOWN_SYMBOL*DOWN_RATE/((BAND_BELOW + BAND_ABOVE)*BAUD));
+    }
+
+    /** For ExpectedFinder, after downsample: the amplitudes of all tones of a signal that begins at start. Each is divided by the noise: the
+     * mean of half the power of the other tones and half of `noise`, which goes to level. 0 outside the recording. */
+    void toneAmplitudes(int start, float noise, float[] outR, float[] outI, float[] level) {
+        final float share = 0.5f/(TONES - 1);
+        for (int k = 0; k < SYMBOLS; k++) {
+            int at = start + k*DOWN_SYMBOL, o = k*TONES;
+            if (at < 0 || at + DOWN_SYMBOL > DOWN_SAMPLES) {
+                Arrays.fill(outR, o, o + TONES, 0);
+                Arrays.fill(outI, o, o + TONES, 0);
+                continue;
+            }
+            symbolTones(at);
+            float sum = 0;
+            for (int t = 0; t < TONES; t++) sum += toneR[t]*toneR[t] + toneI[t]*toneI[t];
+            for (int t = 0; t < TONES; t++) {
+                float r = toneR[t], q = toneI[t], v = (sum - (r*r + q*q))*share + 0.5f*noise, scale = v > 0 ? 1/root(v) : 0;
+                level[o + t] = v;
+                outR[o + t] = r*scale;
+                outI[o + t] = q*scale;
+            }
         }
     }
 
@@ -524,6 +554,9 @@ final class CandidateDecoder {
     private float snrOf(byte[] tones, float noise) {
         float signal = 0;
         for (int k = 0; k < SYMBOLS; k++) signal += power[k*TONES + tones[k]];
+        return snrOfPower(signal, noise);
+    }
+    static float snrOfPower(float signal, float noise) {
         float ratio = signal/noise/SNR_NOISE_SCALE - 1;
         return DB_PER_BEL*(float)Math.log10(ratio > SNR_RATIO_MIN ? ratio : SNR_RATIO_FLOOR) - SNR_BANDWIDTH_DB;
     }

@@ -60,6 +60,15 @@ class MessageTest {
     }
 
     @Test
+    void noCqWhereTheSenderShouldBe() {
+        for (int token : new int[] {1003 + 14*27*27*27 + 18*27*27 + 9*27 + 22, 0, 2}) {     // CQ_NRIV, DE and CQ as the 28 bits of the sender
+            byte[] bits = MessageText.pack("K1ABC W9XYZ EN37", new Callsigns());
+            for (int i = 0; i < 28; i++) bits[29 + i] = (byte)(token >> 27 - i & 1);
+            assertNull(MessageText.unpack(bits, new Callsigns(), false, "", ""));
+        }
+    }
+
+    @Test
     void callsignTableSurvivesSaving() {
         Callsigns calls = new Callsigns(), copy = new Callsigns();
         for (String call : new String[] {"K1ABC", "<PJ4/W9XYZ>", "LY1H", "<...>", "K1ABC"}) calls.add(call);

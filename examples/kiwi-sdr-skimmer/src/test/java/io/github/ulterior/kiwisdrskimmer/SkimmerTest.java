@@ -69,12 +69,15 @@ class SkimmerTest {
     void delay() {
         DelayFinder finder = new DelayFinder();
         OptionalDouble keep = OptionalDouble.empty();
-        assertEquals(keep, finder.add("a", 0, List.of(0.9, 1.0)));                            // too few
-        assertEquals(1.0, finder.add("a", 0, List.of(1.1, 1.0, 3.0)).orElseThrow(), 0.001);   // the median: one station is wrong
-        assertEquals(keep, finder.add("a", 1, List.of(0.02, -0.03, 0.0)));                    // corrected
-        assertEquals(keep, finder.add("b", 0, List.of()));                                    // another receiver, without messages
-        assertEquals(2.5, finder.add("b", 0, List.of()).orElseThrow());                       // so it may be very late
-        assertEquals(keep, finder.add("b", 2.5, List.of()));
-        assertEquals(0, finder.add("b", 2.5, List.of()).orElseThrow());                       // it was not
+        assertEquals(keep, finder.add("a", 0, List.of(0.9, 1.0), 0));                            // too few
+        assertEquals(1.0, finder.add("a", 0, List.of(1.1, 1.0, 3.0), 0).orElseThrow(), 0.001);   // the median: one station is wrong
+        assertEquals(keep, finder.add("a", 1, List.of(0.02, -0.03, 0.0), 0));                    // corrected
+        assertEquals(keep, finder.add("b", 0, List.of(), 0));                                    // another receiver, without messages
+        assertEquals(2.5, finder.add("b", 0, List.of(), 0).orElseThrow());                       // so it may be very late
+        assertEquals(keep, finder.add("b", 2.5, List.of(), 0));
+        assertEquals(0, finder.add("b", 2.5, List.of(), 0).orElseThrow());                       // it was not
+        assertEquals(keep, finder.add("c", 0, List.of(), 0));
+        assertEquals(keep, finder.add("c", 0, List.of(), 1));                                 // an expected message: the delay cannot be wrong
+        assertEquals(keep, finder.add("c", 0, List.of(), 0));
     }
 }

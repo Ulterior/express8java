@@ -29,7 +29,7 @@ public final class MessageJson {
         if (index != null) json.add("index", index);
         json.add("message", quoted(message.text())).add("snr", message.snr()).add("dt", fixed(message.timeOffset(), 1))
             .add("freq", fixed(message.frequency(), 1)).add("sync", fixed(message.sync(), 1)).add("quality", fixed(message.quality(), 2))
-            .add("extra_deep", message.extraDeep());
+            .add("extra_deep", message.extraDeep()).add("expected", message.expected());
         if (countries != null) Countries.senderOf(message.text()).ifPresent(sender -> json.add("caller", caller(sender, countries)));
         return json.toString();
     }
